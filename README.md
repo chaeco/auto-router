@@ -155,7 +155,9 @@ Every route file name encodes the **HTTP method** and the **URL structure**. The
 
 ### Single parameter
 
-Wrap the parameter name in square brackets `[]`. It becomes an Express-style `:param` path segment. **Parameter names keep their original casing** — `[userId]` registers as `:userId`, and `ctx.params` keys match how you wrote them. `[userId]` and `[UserID]` are treated as the same route (case-insensitive duplicate detection).
+Wrap the parameter name in square brackets `[]`. It becomes an Express-style `:param` path segment. **Parameter names keep their original casing** — `[userId]` registers as `:userId`, and `ctx.params` keys match how you wrote them.
+
+Within one router installation, static segments take precedence from left to right: `/users/:id` wins over `/:group/settings` for `/users/settings`. Controller imports run concurrently, but their completion order does not change registration order.
 
 | File name | Registers |
 |-----------|-----------|
@@ -231,7 +233,7 @@ The file name `routeName` (everything after `method-`) goes through three regex 
 
 ### Parameter name validation
 
-Parameter names (the content inside brackets) must be **ASCII letters, digits, or underscore** (`[A-Za-z0-9_]`), and **keep their original casing** — `[userId]` registers as `:userId` and `ctx.params.userId` reads the way you wrote it. Duplicate detection folds **casing only**: `get-[userId].ts` and `get-[UserID].ts` are treated as the same route (they match the same URLs), but `user_id` is a distinct name — `get-[userId].ts` and `get-[user_id].ts` register as two separate routes. The following are **rejected** — the offending file is skipped and an error is logged, instead of silently registering a broken route:
+Parameter names must contain only **ASCII letters, digits, or underscores** (`[A-Za-z0-9_]`). Duplicate detection uses the HTTP method and path shape, not parameter names: `get-[id].ts` and `get-[user_id].ts` match the same URLs, so only the first successfully registered handler is kept. `post-[id].ts` is a different method and can coexist. Invalid names are skipped and logged:
 
 | Invalid | Reason |
 |---------|--------|

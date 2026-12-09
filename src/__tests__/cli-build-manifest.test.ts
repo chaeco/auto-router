@@ -47,7 +47,7 @@ describe('auto-router-build-manifest CLI', () => {
 
     const generatedContent = readFileSync(outputFile, 'utf-8')
     expect(generatedContent).toContain('import type { WorkerManifestRoute }')
-    expect(generatedContent).toContain("{ pattern: '/api/users', method: 'GET'")
+    expect(generatedContent).toContain('{ pattern: "/api/users", method: "GET"')
   })
 
   it('respects --prefix flag', () => {
@@ -62,7 +62,7 @@ describe('auto-router-build-manifest CLI', () => {
 
     expect(result.status).toBe(0)
     const generatedContent = readFileSync(outputFile, 'utf-8')
-    expect(generatedContent).toContain("{ pattern: '/v1/users', method: 'GET'")
+    expect(generatedContent).toContain('{ pattern: "/v1/users", method: "GET"')
     expect(generatedContent).not.toContain('/api/')
   })
 
@@ -95,7 +95,7 @@ describe('auto-router-build-manifest CLI', () => {
 
     expect(result.status).toBe(0)
     const generatedContent = readFileSync(outputFile, 'utf-8')
-    expect(generatedContent).toContain("{ pattern: '/api/users', method: 'GET'") // default prefix /api
+    expect(generatedContent).toContain('{ pattern: "/api/users", method: "GET"') // default prefix /api
     expect(generatedContent).toContain('handler_get_users') // default ext ts
   })
 
@@ -171,7 +171,7 @@ describe('auto-router-build-manifest CLI', () => {
     const generatedContent = readFileSync(outputFile, 'utf-8')
     expect(generatedContent).toContain('handler_get_users')
     expect(generatedContent).not.toContain('handler_secret')
-    expect(generatedContent).toContain("{ pattern: '/api/users'")
+    expect(generatedContent).toContain('{ pattern: "/api/users"')
     expect(generatedContent).toContain("--ignore '^__'")
   })
 })

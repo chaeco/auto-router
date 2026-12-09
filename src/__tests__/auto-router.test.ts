@@ -1323,10 +1323,9 @@ describe('autoRouter', () => {
 
     await autoRouter({ dir, prefix: '/api' })(mockApp)
 
-    // Exactly one registers (readdir order decides which), and it keeps its casing
+    // Code-unit filename order breaks ties, independent of readdir/import order.
     expect(mockApp.get).toHaveBeenCalledTimes(1)
-    const registeredPath = mockApp.get.mock.calls[0][0] as string
-    expect(registeredPath === '/api/:userId' || registeredPath === '/api/:USERID').toBe(true)
+    expect(mockApp.get).toHaveBeenCalledWith('/api/:USERID', expect.any(Function))
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate route'))
     expect(mockApp.$routes!.all).toHaveLength(1)
 
@@ -1334,24 +1333,22 @@ describe('autoRouter', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('should register [userId] and [user_id] as two separate routes', async () => {
+  it('treats [userId] and [user_id] as the same GET shape', async () => {
     const dir = join(process.cwd(), '__tests__', 'controllers-userid-vs-userid-underscore')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'get-[userId].js'), 'export default async (ctx) => {}')
     writeFileSync(join(dir, 'get-[user_id].js'), 'export default async (ctx) => {}')
 
     const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
+    const onLog = jest.fn()
 
-    await autoRouter({ dir, prefix: '/api' })(mockApp)
+    await autoRouter({ dir, prefix: '/api', onLog })(mockApp)
 
-    // user_id is a distinct name — not a duplicate of userId
-    expect(mockApp.get).toHaveBeenCalledTimes(2)
+    expect(mockApp.get).toHaveBeenCalledTimes(1)
     expect(mockApp.get).toHaveBeenCalledWith('/api/:userId', expect.any(Function))
-    expect(mockApp.get).toHaveBeenCalledWith('/api/:user_id', expect.any(Function))
-    expect(mockApp.$routes!.all).toHaveLength(2)
+    expect(mockApp.$routes!.all).toHaveLength(1)
+    expect(onLog).toHaveBeenCalledWith('error', expect.stringContaining('Duplicate route'))
 
-    logSpy.mockRestore()
     rmSync(dir, { recursive: true, force: true })
   })
 

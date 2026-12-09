@@ -20,15 +20,39 @@ function isRouteConfig(obj) {
         obj.__routeConfigBrand === true);
 }
 
-function matchRoute(pattern, pathname) {
-    const patternSegments = pattern.split('/').filter(Boolean);
-    const pathSegments = pathname.split('/').filter(Boolean);
-    if (patternSegments.length !== pathSegments.length)
+/** Ordering and identity for resolved paths. Never rewrite the path passed to a handler. */
+function routeDedupeKey(method, path) {
+    // Keep literals (including case and any suffix after a parameter name) intact.
+    return `${method.toUpperCase()} ${path.replace(/(^|\/):[A-Za-z0-9_]+/g, '$1:')}`;
+}
+function compareStrings(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+function pathSegments(path) {
+    return path.split('/').filter(Boolean);
+}
+function compareSegments(a, b) {
+    let literalOrder = 0;
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        const aParam = a[i].startsWith(':');
+        const bParam = b[i].startsWith(':');
+        if (aParam !== bParam)
+            return aParam ? 1 : -1;
+        // Two parameters match the same segment: compare the NEXT segment,
+        // not their names (e.g. /:z/settings must precede /:a/:page).
+        if (!aParam && !literalOrder)
+            literalOrder = compareStrings(a[i], b[i]);
+    }
+    return a.length - b.length || literalOrder;
+}
+
+function matchRoute(patternSegments, requestSegments) {
+    if (patternSegments.length !== requestSegments.length)
         return null;
     const params = {};
     for (let i = 0; i < patternSegments.length; i++) {
         const patternSegment = patternSegments[i];
-        const valueSegment = pathSegments[i];
+        const valueSegment = requestSegments[i];
         if (patternSegment.startsWith(':')) {
             // decodeURIComponent can throw URIError on malformed sequences
             // Return null (no match) instead of crashing the entire request
@@ -47,8 +71,15 @@ function matchRoute(pattern, pathname) {
 }
 function createWorkerRouter(options) {
     const { routes, notFound, onError } = options;
-    // Unwrap createHandler results once at construction time
-    const resolved = routes.map(route => {
+    const seen = new Set();
+    // Keep the first declaration for each shape without mutating the caller's list.
+    const resolved = routes.filter(route => {
+        const key = routeDedupeKey(route.method, route.pattern);
+        if (seen.has(key))
+            return false;
+        seen.add(key);
+        return true;
+    }).map(route => {
         let handler = route.handler;
         let middlewares = route.middlewares;
         if (isRouteConfig(handler)) {
@@ -56,17 +87,19 @@ function createWorkerRouter(options) {
             middlewares = (handler.middlewares ?? []).concat(route.middlewares ?? []);
             handler = handler.handler;
         }
-        return { pattern: route.pattern, method: route.method.toUpperCase(), handler, middlewares };
-    });
+        return { segments: pathSegments(route.pattern), method: route.method.toUpperCase(), handler, middlewares };
+    }).sort((a, b) => compareSegments(a.segments, b.segments));
     return {
         async fetch(req, env, ctx) {
             const url = new URL(req.url);
             const pathname = url.pathname;
+            const segments = pathSegments(pathname);
+            const method = req.method.toUpperCase();
             let matched = null;
             for (const route of resolved) {
-                if (route.method !== req.method.toUpperCase())
+                if (route.method !== method)
                     continue;
-                const result = matchRoute(route.pattern, pathname);
+                const result = matchRoute(route.segments, segments);
                 if (result) {
                     matched = { handler: route.handler, middlewares: route.middlewares, params: result.params };
                     break;

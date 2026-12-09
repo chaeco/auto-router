@@ -32,7 +32,7 @@ export default async (ctx) => {
 | `users/[userId]/posts/get.ts` | `GET /api/users/:userId/posts` |
 | `users/[userId]/posts/get-[id].ts` | `GET /api/users/:userId/posts/:id` |
 
-**Rule of thumb:** ≤3 path segments → flat file. >3 segments → nested directories. **Param names keep their casing** (`[userId]` → `:userId`, `ctx.params.userId`); duplicate detection is case-insensitive on param names. See [REFERENCE.md](REFERENCE.md) for the full conversion algorithm.
+**Rule of thumb:** ≤3 path segments → flat file. >3 segments → nested directories. **Param names keep their casing** (`[userId]` → `:userId`, `ctx.params.userId`); routes with the same method and path shape are duplicates, regardless of parameter names. See [REFERENCE.md](REFERENCE.md) for the full conversion algorithm.
 
 ### Exports — three forms
 

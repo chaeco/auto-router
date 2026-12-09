@@ -637,21 +637,19 @@ describe('createWorkerRouter', () => {
       return { type: 'id', id: ctx.params.id }
     }
 
-    // Intentionally put wildcard first to test that order matters
+    // Put the parameter first: precedence must not depend on declaration order.
     const routes: WorkerManifestRoute[] = [
       { pattern: '/api/:id', method: 'GET', handler: idHandler },
       { pattern: '/api/users', method: 'GET', handler: usersHandler },
     ]
     const router = createWorkerRouter({ routes })
 
-    // This should match the wildcard (since it's first)
     const req1 = new Request('http://localhost/api/users', { method: 'GET' })
     const res1 = await router.fetch(req1, {}, {} as ExecutionContext)
 
-    // With first-match semantics, wildcard wins
-    expect(idHandlerCalled).toBe(true)
-    expect(usersHandlerCalled).toBe(false)
-    expect(await res1.json()).toEqual({ type: 'id', id: 'users' })
+    expect(idHandlerCalled).toBe(false)
+    expect(usersHandlerCalled).toBe(true)
+    expect(await res1.json()).toEqual({ type: 'users' })
   })
 
   it('matches static path segments case-sensitively', async () => {

@@ -1,12 +1,11 @@
-import { readdirSync, statSync } from 'fs'
-import { join, resolve } from 'path'
+import { resolve } from 'path'
 import { pathToFileURL } from 'url'
-import { isRouteConfig, type AppLike, type RouteMeta, type RouteInfo, type RouteMiddleware } from './handler'
-import { HTTP_METHODS } from './constants'
-import { validateFileName, isHttpMethodKeyword } from './validation'
-import { resolveAuth, ForcePatternTracker } from './auth-resolver'
-import { validateDirectorySegment, parseRouteName, parseDirectorySegment, normalizeParamNames } from './parse-route'
-import { isIgnored, type CompiledIgnorePattern } from './ignore'
+import type { LogFn } from './auth-resolver'
+import { discoverRoutes, type DiscoveredRoute } from './scan-controllers'
+import { isRouteConfig, type AppLike, type RouteConfig, type RouteHandler } from './handler'
+import type { CompiledIgnorePattern } from './ignore'
+import { compareRouteOrder, routeDedupeKey } from './route-order'
+import { createRegistration } from './route-registration'
 
 /** Internal options passed from autoRouter() after normalization. */
 export interface LoadRoutesOptions {
@@ -18,282 +17,84 @@ export interface LoadRoutesOptions {
   forcePublic?: string[]
   forceProtected?: string[]
   ignore: CompiledIgnorePattern[]
-  onLog?: (level: 'info' | 'warn' | 'error', message: string) => void
+  onLog?: LogFn
 }
 
-function createLogger(onLog: LoadRoutesOptions['onLog'], logging: boolean) {
-  return (level: 'info' | 'warn' | 'error', message: string) => {
-    if (onLog) {
-      onLog(level, message)
-      return
-    }
-
-    if (!logging) return
-
-    switch (level) {
-      case 'info':
-        console.log(message)
-        break
-      case 'warn':
-        console.warn(message)
-        break
-      case 'error':
-        console.error(message)
-        break
-    }
+function readController(module: Record<string, unknown>, strict: boolean, filePath: string, log: LogFn): RouteConfig | undefined {
+  const handler = module.default
+  if (handler == null) return
+  if (!handler) {
+    throw new Error(`Default export is a falsy non-null value (${JSON.stringify(handler)}), expected a function or createHandler result`)
   }
+  if (strict && typeof handler !== 'function' && !isRouteConfig(handler)) {
+    throw new Error(`In strict mode, only functions or createHandler results are allowed (got ${typeof handler})`)
+  }
+
+  const namedExports = Object.keys(module).filter(key => key !== 'default')
+  if (namedExports.length) {
+    throw new Error(`File can only have default export, named exports are not allowed: ${namedExports.join(', ')}`)
+  }
+
+  if (isRouteConfig(handler)) return handler
+  if (typeof handler === 'function') return { handler: handler as RouteHandler }
+  if (typeof handler === 'object') {
+    if (!('handler' in handler) || typeof handler.handler !== 'function') throw new Error('Exported object must contain handler function')
+    log('warn', `⚠️  Warning: ${filePath}`)
+    log('warn', '   ⚠️  Detected non-recommended export method (non-strict mode)')
+    return handler as RouteConfig
+  }
+  throw new Error(`Unsupported export type: ${typeof handler}`)
 }
 
-export async function loadRoutes(
-  app: AppLike,
-  options: LoadRoutesOptions
-) {
-  const { dir, prefix, defaultRequiresAuth, strict, forcePublic, forceProtected, ignore } = options
-  const log = createLogger(options.onLog, options.logging)
+function importController(filePath: string) {
+  return import(pathToFileURL(filePath).href)
+}
 
-  const tracker = new ForcePatternTracker()
+export async function loadRoutes(app: AppLike, configs: LoadRoutesOptions[]) {
+  type Registration = ReturnType<typeof createRegistration>
+  const registrations: Registration[] = []
+  const candidates: Array<DiscoveredRoute & { registration: Registration; strict: boolean }> = []
 
-  const importPromises: Promise<void>[] = []
-  const routeLogLines: Array<{ path: string; method: string; line: string }> = []
-
-  if (!app.$routes) {
-    app.$routes = {
-      publicRoutes: [],
-      protectedRoutes: [],
-      all: [],
+  for (const config of configs) {
+    const registration = createRegistration(app, config)
+    const { log } = registration
+    log('info', `🔄 Scanning controller directory: ${config.dir}`)
+    try {
+      for (const route of discoverRoutes(config.dir, { prefix: config.prefix, ignore: config.ignore, log })) {
+        candidates.push({ ...route, registration, strict: config.strict })
+      }
+      registrations.push(registration)
+    } catch (err) {
+      log('error', `❌ Failed to scan directory: ${resolve(config.dir)}`)
+      log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
-  if (!app.$registeredRoutes) {
-    app.$registeredRoutes = new Set<string>()
-  }
-  const registeredRoutes = app.$registeredRoutes
+  candidates.sort(compareRouteOrder)
+  // Preload independent shapes concurrently. Don't execute duplicate modules
+  // for their side effects; keep them as fallbacks if an earlier candidate fails.
+  const scheduled = new Set(app.$registeredRoutes)
+  const imports = await Promise.allSettled(candidates.map(route => {
+    const key = routeDedupeKey(route.method, route.path)
+    if (scheduled.has(key)) return undefined
+    scheduled.add(key)
+    return importController(route.filePath)
+  }))
 
-  function scanDirectory(dirPath: string, basePath: string = '') {
-    const files = readdirSync(dirPath)
-
-    for (const file of files) {
-      const filePath = join(dirPath, file)
-      let fileStat: ReturnType<typeof statSync>
-      try {
-        fileStat = statSync(filePath)
-      } catch (err: unknown) {
-        log('warn', `⚠️  Skip entry (stat failed): ${filePath}`)
-        log('warn', `   ⚠️  ${err instanceof Error ? err.message : String(err)}`)
-        continue
-      }
-
-      // Skip ignored entries before validation — a matched folder is skipped
-      // whole (no recursion), a matched file silently (no error log). The
-      // entry's kind decides which patterns apply (file / dir / both).
-      if (isIgnored(file, fileStat.isDirectory(), ignore)) continue
-
-      if (fileStat.isDirectory()) {
-        if (isHttpMethodKeyword(file)) {
-          log('warn', `⚠️  Warning: Directory name "${file}" is an HTTP method keyword, consider renaming`)
-        }
-        let dirSegment: string
-        try {
-          dirSegment = parseDirectorySegment(file)
-        } catch (err: unknown) {
-          log('error', `❌ Skip directory: ${filePath}`)
-          log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`)
-          continue
-        }
-        try {
-          scanDirectory(filePath, basePath ? `${basePath}/${dirSegment}` : `/${dirSegment}`)
-        } catch (err: unknown) {
-          log('warn', `⚠️  Skip directory (scan failed): ${filePath}`)
-          log('warn', `   ⚠️  ${err instanceof Error ? err.message : String(err)}`)
-        }
-      } else if ((file.endsWith('.ts') && !file.endsWith('.d.ts')) || file.endsWith('.js')) {
-        const validation = validateFileName(file)
-        if (!validation.valid) {
-          log('error', `❌ Skip file: ${filePath}`)
-          log('error', `   ❌ ${validation.error}`)
-          continue
-        }
-
-        const method = validation.method!
-        const nameWithoutExt = file.replace(/\.(ts|js)$/, '')
-
-        let routeName = ''
-        if (nameWithoutExt !== method) {
-          routeName = nameWithoutExt.substring(method.length + 1)
-        }
-
-        routeName = parseRouteName(routeName)
-
-        let fullPath: string
-        if (routeName) {
-          fullPath = basePath ? `${basePath}/${routeName}` : `/${routeName}`
-        } else {
-          fullPath = basePath
-        }
-
-        fullPath = fullPath.replace(/\/+/g, '/')
-
-        // Detect duplicate routes — param-name casing is folded for the key,
-        // so `get-[userId].ts` and `get-[UserID].ts` are treated as the same route.
-        const routePath = prefix
-          ? `${prefix}${fullPath}`.replace(/\/+/g, '/')
-          : fullPath
-        const routeKey = `${method.toUpperCase()} ${normalizeParamNames(routePath)}`
-        if (registeredRoutes.has(routeKey)) {
-          log('error', `❌ Skip file: ${filePath}`)
-          log('error', `   ❌ Duplicate route: ${routeKey}`)
-          continue
-        }
-        registeredRoutes.add(routeKey)
-
-        const absolutePath = resolve(filePath)
-        const fileUrl = pathToFileURL(absolutePath).href
-
-        const importPromise = (async () => {
-          try {
-            const module = await import(fileUrl)
-            let handler = module.default
-            let routeMeta: RouteMeta | undefined
-            let middlewares: RouteMiddleware[] | undefined
-
-            if (handler === undefined || handler === null) {
-              return
-            }
-
-            if (!handler) {
-              log('error', `❌ Failed to load route: ${filePath}`)
-              log('error', `   ❌ Default export is a falsy non-null value (${JSON.stringify(handler)}), expected a function or createHandler result`)
-              return
-            }
-
-            if (strict && typeof handler !== 'function' && !isRouteConfig(handler)) {
-              log('error', `❌ Failed to load route: ${filePath}`)
-              log('error', `   ❌ In strict mode, only functions or createHandler results are allowed`)
-              log('error', `   ❌ Current export type: ${typeof handler}`)
-              log('error', `   ❌ Correct ways:`)
-              log('error', `      ✅ export default async (ctx) => { ... }`)
-              log('error', `      ✅ export default createHandler(async (ctx) => { ... }, meta)`)
-              log('error', `      ❌ Not supported: export default { handler, meta }`)
-              log('error', `      💡 Tip: You can set strict: false to disable strict checking`)
-              return
-            }
-
-            const namedExports = Object.keys(module).filter(key => key !== 'default')
-            if (namedExports.length > 0) {
-              log('error', `❌ Failed to load route: ${filePath}`)
-              log('error', `   ❌ File can only have default export, named exports are not allowed`)
-              log('error', `   ❌ Detected named exports: ${namedExports.join(', ')}`)
-              return
-            }
-
-            if (isRouteConfig(handler)) {
-              routeMeta = handler.meta
-              middlewares = handler.middlewares
-              handler = handler.handler
-            } else if (typeof handler === 'function') {
-              // routeMeta remains undefined, use global default
-            } else if (typeof handler === 'object' && handler !== null) {
-              if (typeof handler.handler === 'function') {
-                log('warn', `⚠️  Warning: ${filePath}`)
-                log('warn', `   ⚠️  Detected non-recommended export method (non-strict mode)`)
-                routeMeta = handler.meta
-                middlewares = handler.middlewares
-                handler = handler.handler
-              } else {
-                log('error', `❌ Failed to load route: ${filePath}`)
-                log('error', `   ❌ Exported object must contain handler function`)
-                return
-              }
-            } else {
-              const handlerType = typeof handler
-              log('error', `❌ Failed to load route: ${filePath}`)
-              log('error', `   ❌ Unsupported export type: ${handlerType}`)
-              log('error', `   ❌ Only the following ways are allowed:`)
-              log('error', `      ✅ export default async (ctx) => { ... }`)
-              log('error', `      ✅ export default createHandler(async (ctx) => { ... }, meta)`)
-              return
-            }
-
-            const authResult = resolveAuth({
-              routePath,
-              method,
-              routeMeta,
-              defaultRequiresAuth,
-              forcePublic,
-              forceProtected,
-              prefix,
-            })
-
-            tracker.addMatch(authResult.matchedPublicPattern, authResult.matchedProtectedPattern)
-
-            if (routeMeta?.requiresAuth !== undefined) {
-              // Explicit createHandler meta wins over any force pattern — report the
-              // override, not a "both matched" conflict (matches staticAutoRouter).
-              if (authResult.matchedProtectedPattern) {
-                tracker.addOverride(routePath, authResult.matchedProtectedPattern, 'forceProtected')
-              } else if (authResult.matchedPublicPattern) {
-                tracker.addOverride(routePath, authResult.matchedPublicPattern, 'forcePublic')
-              }
-            } else if (authResult.matchedPublicPattern && authResult.matchedProtectedPattern) {
-              tracker.addConflict(routePath, authResult.matchedPublicPattern, authResult.matchedProtectedPattern)
-            }
-
-            const requiresAuth = authResult.requiresAuth
-            const authMark = requiresAuth ? ' 🔒' : ''
-            routeLogLines.push({
-              path: routePath,
-              method: method.toUpperCase(),
-              line: `✅ ${method.toUpperCase().padEnd(7)} ${routePath}${authMark}`,
-            })
-
-            const routeInfo: RouteInfo = { method: method.toUpperCase(), path: routePath, requiresAuth }
-            if (routeMeta) {
-              routeInfo.meta = routeMeta
-            }
-            app.$routes!.all.push(routeInfo)
-            if (requiresAuth) {
-              app.$routes!.protectedRoutes.push({ method: method.toUpperCase(), path: routePath })
-            } else {
-              app.$routes!.publicRoutes.push({ method: method.toUpperCase(), path: routePath })
-            }
-
-            (app as Record<string, Function>)[method](routePath, ...(middlewares ?? []), handler)
-          } catch (err: unknown) {
-            log('error', `❌ Failed to load route: ${filePath}`)
-            log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`)
-          }
-        })()
-
-        importPromises.push(importPromise)
-      }
+  for (const [i, route] of candidates.entries()) {
+    const { registration, strict, filePath } = route
+    if (registration.skipDuplicate(route)) continue
+    try {
+      const result = imports[i]
+      if (result.status === 'rejected') throw result.reason
+      const module = result.value ?? await importController(filePath)
+      const config = readController(module, strict, filePath, registration.log)
+      if (config) await registration.register(route, config)
+    } catch (err) {
+      registration.log('error', `❌ Failed to load route: ${filePath}`)
+      registration.log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
-  log('info', `🔄 Scanning controller directory: ${dir}`)
-  const fullDir = resolve(dir)
-  try {
-    scanDirectory(fullDir)
-  } catch (err: unknown) {
-    log('error', `❌ Failed to scan directory: ${fullDir}`)
-    log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`)
-    return
-  }
-
-  await Promise.all(importPromises)
-
-  routeLogLines.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
-  for (const { line } of routeLogLines) {
-    log('info', line)
-  }
-
-  tracker.logWarnings(log, forcePublic, forceProtected)
-
-  log('info', `📋 Registered routes:`)
-  if (app.$routes!.all.length === 0) {
-    log('warn', `⚠️  No routes registered!`)
-  } else {
-    log('info', `   Total: ${app.$routes!.all.length}`)
-    log('info', `   Public: ${app.$routes!.publicRoutes.length}`)
-    log('info', `   Protected: ${app.$routes!.protectedRoutes.length}`)
-  }
+  for (const registration of registrations) registration.summarize()
 }

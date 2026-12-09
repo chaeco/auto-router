@@ -3,9 +3,8 @@
  *
  * Parameter names keep their original casing — `[userId]` registers as
  * `:userId` and `ctx.params.userId` reads the same way a hand-written
- * Express route would. Duplicate detection is case-insensitive on param
- * names via `normalizeParamNames`, so `:UserId` and `:userid` are treated
- * as the same route.
+ * Express route would. Registration keys are derived separately from the
+ * route shape; parsing must not change the handler's parameter names.
  */
 
 // Route-name grammar: the route name is a `-`-joined sequence of static
@@ -26,18 +25,6 @@ const ASCII_PARAM = /^[A-Za-z0-9_]+$/
 /** Extract every `[param]` token's content, or empty if the name has none. */
 function paramTokens(name: string): string[] {
   return (name.match(/\[([^\[\]]+)\]/g) ?? []).map((token) => token.slice(1, -1))
-}
-
-/**
- * Normalize a route pattern for duplicate detection — parameter names are
- * folded to lowercase so `:UserId` and `:userid` are treated as the same
- * route (they match the same URLs). The *registered* pattern keeps its
- * original casing; this is only used to build a comparison key.
- */
-export function normalizeParamNames(pattern: string): string {
-  return pattern
-    .replace(/\[([^\]]+)\]/g, (_, name) => `[${name.toLowerCase()}]`)
-    .replace(/:([^/]+)/g, (_, name) => `:${name.toLowerCase()}`)
 }
 
 /**

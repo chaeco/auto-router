@@ -1,38 +1,36 @@
-import { readdirSync, statSync } from 'fs';
 import { resolve, join } from 'path';
 import { pathToFileURL } from 'url';
+import { realpathSync, readdirSync, statSync } from 'fs';
 
-/**
- * Create a route configuration with optional metadata and middleware.
- *
- * Supports three usage patterns:
- * 1. Pure function (recommended for most routes):
- *    export default async (ctx) => { ctx.body = { success: true } }
- *
- * 2. createHandler wrapper (for routes that need metadata):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
- *
- * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
- */
-function createHandler(handler, meta, middlewares) {
-    const config = {
-        handler,
-        // Normalize empty object {} to undefined so callers can safely use `if (config.meta)`
-        meta: (meta && Object.keys(meta).length > 0) ? meta : undefined,
-        // Normalize empty array [] to undefined so callers can safely use `if (config.middlewares)`
-        middlewares: (middlewares && middlewares.length > 0) ? middlewares : undefined,
-        __routeConfigBrand: true,
-    };
-    return config;
+/** Ordering and identity for resolved paths. Never rewrite the path passed to a handler. */
+function routeDedupeKey(method, path) {
+    // Keep literals (including case and any suffix after a parameter name) intact.
+    return `${method.toUpperCase()} ${path.replace(/(^|\/):[A-Za-z0-9_]+/g, '$1:')}`;
 }
-/** Check if a value is a RouteConfig object created by createHandler(). */
-function isRouteConfig(obj) {
-    return !!(obj &&
-        typeof obj === 'object' &&
-        'handler' in obj &&
-        typeof obj.handler === 'function' &&
-        obj.__routeConfigBrand === true);
+function compareStrings(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+function pathSegments(path) {
+    return path.split('/').filter(Boolean);
+}
+function compareSegments(a, b) {
+    let literalOrder = 0;
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        const aParam = a[i].startsWith(':');
+        const bParam = b[i].startsWith(':');
+        if (aParam !== bParam)
+            return aParam ? 1 : -1;
+        // Two parameters match the same segment: compare the NEXT segment,
+        // not their names (e.g. /:z/settings must precede /:a/:page).
+        if (!aParam && !literalOrder)
+            literalOrder = compareStrings(a[i], b[i]);
+    }
+    return a.length - b.length || literalOrder;
+}
+// Equal shapes retain declaration order (or the scanner's deterministic traversal order).
+function compareRouteOrder(a, b) {
+    return compareSegments(pathSegments(a.path), pathSegments(b.path))
+        || compareStrings(a.method.toUpperCase(), b.method.toUpperCase());
 }
 
 /** Shared HTTP method constants. */
@@ -43,9 +41,8 @@ const HTTP_METHODS = ['get', 'post', 'put', 'delete', 'patch', 'head', 'options'
  *
  * Parameter names keep their original casing — `[userId]` registers as
  * `:userId` and `ctx.params.userId` reads the same way a hand-written
- * Express route would. Duplicate detection is case-insensitive on param
- * names via `normalizeParamNames`, so `:UserId` and `:userid` are treated
- * as the same route.
+ * Express route would. Registration keys are derived separately from the
+ * route shape; parsing must not change the handler's parameter names.
  */
 // Route-name grammar: the route name is a `-`-joined sequence of static
 // text segments and `[param]` tokens, alternating. Static text may contain
@@ -62,17 +59,6 @@ const ASCII_PARAM = /^[A-Za-z0-9_]+$/;
 /** Extract every `[param]` token's content, or empty if the name has none. */
 function paramTokens(name) {
     return (name.match(/\[([^\[\]]+)\]/g) ?? []).map((token) => token.slice(1, -1));
-}
-/**
- * Normalize a route pattern for duplicate detection — parameter names are
- * folded to lowercase so `:UserId` and `:userid` are treated as the same
- * route (they match the same URLs). The *registered* pattern keeps its
- * original casing; this is only used to build a comparison key.
- */
-function normalizeParamNames(pattern) {
-    return pattern
-        .replace(/\[([^\]]+)\]/g, (_, name) => `[${name.toLowerCase()}]`)
-        .replace(/:([^/]+)/g, (_, name) => `:${name.toLowerCase()}`);
 }
 /**
  * Validate a route-name fragment (everything after `method-` in a file name).
@@ -203,6 +189,221 @@ function isHttpMethodKeyword(name) {
 }
 
 /**
+ * Ignore-pattern helpers shared by the auto-router scanner and the
+ * worker-manifest builder.
+ *
+ * Patterns are matched against each directory entry's basename — a file or
+ * folder name. Each pattern can target files, folders, or both (`type`), so
+ * `{ pattern: '^__', type: 'dir' }` skips `__`-prefixed folders at any depth
+ * without touching `__`-prefixed files. A bare string / RegExp is shorthand
+ * for `type: 'both'`.
+ */
+function describe(entry) {
+    if (typeof entry === 'string')
+        return entry;
+    if (entry instanceof RegExp)
+        return entry.toString();
+    return typeof entry.pattern === 'string' ? entry.pattern : String(entry.pattern);
+}
+/**
+ * Compile user-provided ignore patterns into `CompiledIgnorePattern` instances.
+ * Throws with a clear message (index + source) when a pattern is not a string /
+ * RegExp, its `type` is invalid, or a string is not valid regex.
+ */
+function compileIgnorePatterns(patterns) {
+    if (!patterns || patterns.length === 0)
+        return [];
+    return patterns.map((raw, index) => {
+        let pattern;
+        let target;
+        if (typeof raw === 'string' || raw instanceof RegExp) {
+            pattern = raw;
+            target = 'both';
+        }
+        else {
+            // Runtime JS can pass anything; give a clear error instead of a confusing
+            // TypeError (e.g. `null`) or a silent no-op before the pattern check.
+            if (!raw || typeof raw !== 'object') {
+                throw new Error(`Invalid ignore entry at index ${index}: expected a string, RegExp, or { pattern, type } object`);
+            }
+            pattern = raw.pattern;
+            target = raw.type ?? 'both';
+        }
+        if (typeof pattern !== 'string' && !(pattern instanceof RegExp)) {
+            throw new Error(`Invalid ignore entry at index ${index}: "pattern" must be a string or RegExp`);
+        }
+        if (target !== 'file' && target !== 'dir' && target !== 'both') {
+            throw new Error(`Invalid ignore type at index ${index}: "${String(target)}" — expected "file", "dir" or "both"`);
+        }
+        if (typeof pattern === 'string') {
+            try {
+                pattern = new RegExp(pattern);
+            }
+            catch (err) {
+                throw new Error(`Invalid ignore pattern at index ${index} ("${describe(raw)}"): ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
+        return { regex: pattern, target };
+    });
+}
+/**
+ * Returns true when `entryName` matches any ignore pattern that applies to the
+ * entry kind (`isDirectory`). `lastIndex` is reset first so a `/g`- or
+ * `/y`-flagged pattern supplied by the caller cannot carry state between calls
+ * and produce alternating results.
+ */
+function isIgnored(entryName, isDirectory, patterns) {
+    for (const { regex, target } of patterns) {
+        const applies = target === 'both' || (target === 'file' && !isDirectory) || (target === 'dir' && isDirectory);
+        if (!applies)
+            continue;
+        regex.lastIndex = 0;
+        if (regex.test(entryName))
+            return true;
+    }
+    return false;
+}
+
+function matchesExtension(name, extensions) {
+    if (extensions === 'both') {
+        return (name.endsWith('.ts') && !name.endsWith('.d.ts')) || name.endsWith('.js');
+    }
+    return name.endsWith(`.${extensions}`) && !name.endsWith('.d.ts');
+}
+/**
+ * Scan in depth-first name order so equivalent route candidates have a stable
+ * tie-breaker even on filesystems with unspecified directory enumeration order.
+ */
+function scanControllerFiles(rootDir, options) {
+    const routes = [];
+    const root = resolve(rootDir);
+    const realRoot = realpathSync(root);
+    const ancestors = new Set([realRoot]);
+    function scanDirectory(dirPath, basePath, realDir) {
+        // Dirent types avoid one stat() per entry. Symlinks are the only entries
+        // that still stat: the previous implementation used statSync (which
+        // follows links), so a link to a directory is scanned as a directory and
+        // a link to a file is treated as a file. Broken links fail the stat and
+        // are skipped exactly as before.
+        const entries = readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => compareStrings(a.name, b.name));
+        for (const entry of entries) {
+            const name = entry.name;
+            const entryPath = join(dirPath, name);
+            let kind = entry;
+            if (entry.isSymbolicLink()) {
+                try {
+                    kind = statSync(entryPath);
+                }
+                catch (err) {
+                    options.onStatError?.(entryPath, err);
+                    continue;
+                }
+            }
+            const isDirectory = kind.isDirectory();
+            // Skip ignored entries before validation — a matched folder is skipped
+            // whole (no recursion), a matched file silently (no error log). The
+            // entry's kind decides which patterns apply (file / dir / both).
+            if (isIgnored(name, isDirectory, options.ignore))
+                continue;
+            if (isDirectory) {
+                if (isHttpMethodKeyword(name)) {
+                    options.onMethodKeywordDirectory?.(name);
+                }
+                let dirSegment;
+                try {
+                    dirSegment = parseDirectorySegment(name);
+                }
+                catch (err) {
+                    options.onInvalidDirectory?.(entryPath, err);
+                    continue;
+                }
+                try {
+                    const target = entry.isSymbolicLink() ? realpathSync(entryPath) : join(realDir, name);
+                    if (ancestors.has(target)) {
+                        options.onReadError?.(entryPath, new Error('symlink cycle'));
+                        continue;
+                    }
+                    ancestors.add(target);
+                    try {
+                        scanDirectory(entryPath, `${basePath}/${dirSegment}`, target);
+                    }
+                    finally {
+                        // Two sibling aliases to the same target are distinct route mounts.
+                        ancestors.delete(target);
+                    }
+                }
+                catch (err) {
+                    options.onReadError?.(entryPath, err);
+                }
+                continue;
+            }
+            if (!kind.isFile() || !matchesExtension(name, options.extensions))
+                continue;
+            const validation = validateFileName(name);
+            if (!validation.valid) {
+                options.onInvalidFile?.(entryPath, validation.error ?? 'Invalid file name');
+                continue;
+            }
+            const method = validation.method;
+            const leaf = parseRouteName(name.replace(/\.(ts|js)$/, '').slice(method.length + 1));
+            const fullPath = leaf ? `${basePath}/${leaf}` : basePath;
+            routes.push({ method, filePath: entryPath, routePath: fullPath });
+        }
+    }
+    scanDirectory(root, '', realRoot);
+    return routes;
+}
+function discoverRoutes(dir, { prefix, ignore, ext = 'both', log }) {
+    function report(level, message, err) {
+        log?.(level, message);
+        log?.(level, `   ${level === 'warn' ? '⚠️ ' : '❌'} ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return scanControllerFiles(dir, {
+        ignore, extensions: ext,
+        onMethodKeywordDirectory: name => log?.('warn', `⚠️  Warning: Directory name "${name}" is an HTTP method keyword, consider renaming`),
+        onInvalidDirectory: (path, err) => report('error', `❌ Skip directory: ${path}`, err),
+        onInvalidFile: (path, err) => report('error', `❌ Skip file: ${path}`, err),
+        onReadError: (path, err) => report('warn', `⚠️  Skip directory (scan failed): ${path}`, err),
+        onStatError: (path, err) => report('warn', `⚠️  Skip entry (stat failed): ${path}`, err),
+    }).map(({ method, routePath, filePath }) => ({
+        method, path: (prefix + routePath).replace(/\/+/g, '/'), filePath,
+    }));
+}
+
+/**
+ * Create a route configuration with optional metadata and middleware.
+ *
+ * Supports three usage patterns:
+ * 1. Pure function (recommended for most routes):
+ *    export default async (ctx) => { ctx.body = { success: true } }
+ *
+ * 2. createHandler wrapper (for routes that need metadata):
+ *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
+ *
+ * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
+ *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
+ */
+function createHandler(handler, meta, middlewares) {
+    const config = {
+        handler,
+        // Normalize empty object {} to undefined so callers can safely use `if (config.meta)`
+        meta: (meta && Object.keys(meta).length > 0) ? meta : undefined,
+        // Normalize empty array [] to undefined so callers can safely use `if (config.middlewares)`
+        middlewares: (middlewares && middlewares.length > 0) ? middlewares : undefined,
+        __routeConfigBrand: true,
+    };
+    return config;
+}
+/** Check if a value is a RouteConfig object created by createHandler(). */
+function isRouteConfig(obj) {
+    return !!(obj &&
+        typeof obj === 'object' &&
+        'handler' in obj &&
+        typeof obj.handler === 'function' &&
+        obj.__routeConfigBrand === true);
+}
+
+/**
  * Match a route against a filter pattern.
  *
  * Pattern formats:
@@ -324,335 +525,170 @@ class ForcePatternTracker {
     }
 }
 
-/**
- * Ignore-pattern helpers shared by the auto-router scanner and the
- * worker-manifest builder.
- *
- * Patterns are matched against each directory entry's basename — a file or
- * folder name. Each pattern can target files, folders, or both (`type`), so
- * `{ pattern: '^__', type: 'dir' }` skips `__`-prefixed folders at any depth
- * without touching `__`-prefixed files. A bare string / RegExp is shorthand
- * for `type: 'both'`.
- */
-function describe(entry) {
-    if (typeof entry === 'string')
-        return entry;
-    if (entry instanceof RegExp)
-        return entry.toString();
-    return typeof entry.pattern === 'string' ? entry.pattern : String(entry.pattern);
-}
-/**
- * Compile user-provided ignore patterns into `CompiledIgnorePattern` instances.
- * Throws with a clear message (index + source) when a pattern is not a string /
- * RegExp, its `type` is invalid, or a string is not valid regex.
- */
-function compileIgnorePatterns(patterns) {
-    if (!patterns || patterns.length === 0)
-        return [];
-    return patterns.map((raw, index) => {
-        let pattern;
-        let target;
-        if (typeof raw === 'string' || raw instanceof RegExp) {
-            pattern = raw;
-            target = 'both';
+// Pending framework promises coordinate overlapping plugin installs. They are not registrations.
+const pendingByApp = new WeakMap();
+function createRegistration(app, options) {
+    const routes = app.$routes ?? (app.$routes = { publicRoutes: [], protectedRoutes: [], all: [] });
+    const keys = app.$registeredRoutes ?? (app.$registeredRoutes = new Set());
+    const pending = pendingByApp.get(app) ?? new Map();
+    pendingByApp.set(app, pending);
+    const tracker = new ForcePatternTracker();
+    const log = options.onLog ?? ((level, message) => {
+        if (options.logging)
+            console[level === 'info' ? 'log' : level](message);
+    });
+    function skipDuplicate(route, key = routeDedupeKey(route.method, route.path)) {
+        if (!keys.has(key))
+            return false;
+        if (route.filePath)
+            log('error', `❌ Skip file: ${route.filePath}`);
+        log('error', `❌ Duplicate route: ${key} — skipped`);
+        return true;
+    }
+    async function register(route, { handler, meta, middlewares }) {
+        const { path, method } = route;
+        const key = routeDedupeKey(method, path);
+        while (pending.has(key)) {
+            try {
+                await pending.get(key);
+            }
+            catch {
+                // A rejected attempt leaves the key available for this candidate.
+            }
+        }
+        if (skipDuplicate(route, key))
+            return;
+        const { requiresAuth, matchedPublicPattern, matchedProtectedPattern } = resolveAuth({
+            ...options, routePath: path, method, routeMeta: meta,
+        });
+        // The framework is the commit boundary. Don't reserve the key or report an
+        // auth match, a route or a success line if it rejects this candidate.
+        const result = app[method.toLowerCase()](path, ...(middlewares ?? []), handler);
+        // Some frameworks return the (thenable) app itself, not a registration promise.
+        if (result !== app && typeof result?.then === 'function') {
+            const accepted = Promise.resolve(result);
+            pending.set(key, accepted);
+            try {
+                await accepted;
+            }
+            finally {
+                pending.delete(key);
+            }
+        }
+        keys.add(key);
+        const entry = { method: method.toUpperCase(), path };
+        const info = { ...entry, requiresAuth };
+        if (meta)
+            info.meta = meta;
+        routes.all.push(info);
+        const group = requiresAuth ? routes.protectedRoutes : routes.publicRoutes;
+        group.push(entry);
+        tracker.addMatch(matchedPublicPattern, matchedProtectedPattern);
+        if (meta?.requiresAuth !== undefined) {
+            if (matchedProtectedPattern)
+                tracker.addOverride(path, matchedProtectedPattern, 'forceProtected');
+            else if (matchedPublicPattern)
+                tracker.addOverride(path, matchedPublicPattern, 'forcePublic');
+        }
+        else if (matchedPublicPattern && matchedProtectedPattern) {
+            tracker.addConflict(path, matchedPublicPattern, matchedProtectedPattern);
+        }
+        log('info', `✅ ${entry.method.padEnd(7)} ${path}${requiresAuth ? ' 🔒' : ''}`);
+    }
+    function summarize() {
+        tracker.logWarnings(log, options.forcePublic, options.forceProtected);
+        log('info', '📋 Registered routes:');
+        if (!routes.all.length) {
+            log('warn', '⚠️  No routes registered!');
         }
         else {
-            // Runtime JS can pass anything; give a clear error instead of a confusing
-            // TypeError (e.g. `null`) or a silent no-op before the pattern check.
-            if (!raw || typeof raw !== 'object') {
-                throw new Error(`Invalid ignore entry at index ${index}: expected a string, RegExp, or { pattern, type } object`);
-            }
-            pattern = raw.pattern;
-            target = raw.type ?? 'both';
+            log('info', `   Total: ${routes.all.length}`);
+            log('info', `   Public: ${routes.publicRoutes.length}`);
+            log('info', `   Protected: ${routes.protectedRoutes.length}`);
         }
-        if (typeof pattern !== 'string' && !(pattern instanceof RegExp)) {
-            throw new Error(`Invalid ignore entry at index ${index}: "pattern" must be a string or RegExp`);
-        }
-        if (target !== 'file' && target !== 'dir' && target !== 'both') {
-            throw new Error(`Invalid ignore type at index ${index}: "${String(target)}" — expected "file", "dir" or "both"`);
-        }
-        if (typeof pattern === 'string') {
-            try {
-                pattern = new RegExp(pattern);
-            }
-            catch (err) {
-                throw new Error(`Invalid ignore pattern at index ${index} ("${describe(raw)}"): ${err instanceof Error ? err.message : String(err)}`);
-            }
-        }
-        return { regex: pattern, target };
-    });
-}
-/**
- * Returns true when `entryName` matches any ignore pattern that applies to the
- * entry kind (`isDirectory`). `lastIndex` is reset first so a `/g`- or
- * `/y`-flagged pattern supplied by the caller cannot carry state between calls
- * and produce alternating results.
- */
-function isIgnored(entryName, isDirectory, patterns) {
-    for (const { regex, target } of patterns) {
-        const applies = target === 'both' || (target === 'file' && !isDirectory) || (target === 'dir' && isDirectory);
-        if (!applies)
-            continue;
-        regex.lastIndex = 0;
-        if (regex.test(entryName))
-            return true;
     }
-    return false;
+    return { log, register, skipDuplicate, summarize };
 }
 
-function createLogger(onLog, logging) {
-    return (level, message) => {
-        if (onLog) {
-            onLog(level, message);
-            return;
-        }
-        if (!logging)
-            return;
-        switch (level) {
-            case 'info':
-                console.log(message);
-                break;
-            case 'warn':
-                console.warn(message);
-                break;
-            case 'error':
-                console.error(message);
-                break;
-        }
-    };
-}
-async function loadRoutes(app, options) {
-    const { dir, prefix, defaultRequiresAuth, strict, forcePublic, forceProtected, ignore } = options;
-    const log = createLogger(options.onLog, options.logging);
-    const tracker = new ForcePatternTracker();
-    const importPromises = [];
-    const routeLogLines = [];
-    if (!app.$routes) {
-        app.$routes = {
-            publicRoutes: [],
-            protectedRoutes: [],
-            all: [],
-        };
-    }
-    if (!app.$registeredRoutes) {
-        app.$registeredRoutes = new Set();
-    }
-    const registeredRoutes = app.$registeredRoutes;
-    function scanDirectory(dirPath, basePath = '') {
-        const files = readdirSync(dirPath);
-        for (const file of files) {
-            const filePath = join(dirPath, file);
-            let fileStat;
-            try {
-                fileStat = statSync(filePath);
-            }
-            catch (err) {
-                log('warn', `⚠️  Skip entry (stat failed): ${filePath}`);
-                log('warn', `   ⚠️  ${err instanceof Error ? err.message : String(err)}`);
-                continue;
-            }
-            // Skip ignored entries before validation — a matched folder is skipped
-            // whole (no recursion), a matched file silently (no error log). The
-            // entry's kind decides which patterns apply (file / dir / both).
-            if (isIgnored(file, fileStat.isDirectory(), ignore))
-                continue;
-            if (fileStat.isDirectory()) {
-                if (isHttpMethodKeyword(file)) {
-                    log('warn', `⚠️  Warning: Directory name "${file}" is an HTTP method keyword, consider renaming`);
-                }
-                let dirSegment;
-                try {
-                    dirSegment = parseDirectorySegment(file);
-                }
-                catch (err) {
-                    log('error', `❌ Skip directory: ${filePath}`);
-                    log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`);
-                    continue;
-                }
-                try {
-                    scanDirectory(filePath, basePath ? `${basePath}/${dirSegment}` : `/${dirSegment}`);
-                }
-                catch (err) {
-                    log('warn', `⚠️  Skip directory (scan failed): ${filePath}`);
-                    log('warn', `   ⚠️  ${err instanceof Error ? err.message : String(err)}`);
-                }
-            }
-            else if ((file.endsWith('.ts') && !file.endsWith('.d.ts')) || file.endsWith('.js')) {
-                const validation = validateFileName(file);
-                if (!validation.valid) {
-                    log('error', `❌ Skip file: ${filePath}`);
-                    log('error', `   ❌ ${validation.error}`);
-                    continue;
-                }
-                const method = validation.method;
-                const nameWithoutExt = file.replace(/\.(ts|js)$/, '');
-                let routeName = '';
-                if (nameWithoutExt !== method) {
-                    routeName = nameWithoutExt.substring(method.length + 1);
-                }
-                routeName = parseRouteName(routeName);
-                let fullPath;
-                if (routeName) {
-                    fullPath = basePath ? `${basePath}/${routeName}` : `/${routeName}`;
-                }
-                else {
-                    fullPath = basePath;
-                }
-                fullPath = fullPath.replace(/\/+/g, '/');
-                // Detect duplicate routes — param-name casing is folded for the key,
-                // so `get-[userId].ts` and `get-[UserID].ts` are treated as the same route.
-                const routePath = prefix
-                    ? `${prefix}${fullPath}`.replace(/\/+/g, '/')
-                    : fullPath;
-                const routeKey = `${method.toUpperCase()} ${normalizeParamNames(routePath)}`;
-                if (registeredRoutes.has(routeKey)) {
-                    log('error', `❌ Skip file: ${filePath}`);
-                    log('error', `   ❌ Duplicate route: ${routeKey}`);
-                    continue;
-                }
-                registeredRoutes.add(routeKey);
-                const absolutePath = resolve(filePath);
-                const fileUrl = pathToFileURL(absolutePath).href;
-                const importPromise = (async () => {
-                    try {
-                        const module = await import(fileUrl);
-                        let handler = module.default;
-                        let routeMeta;
-                        let middlewares;
-                        if (handler === undefined || handler === null) {
-                            return;
-                        }
-                        if (!handler) {
-                            log('error', `❌ Failed to load route: ${filePath}`);
-                            log('error', `   ❌ Default export is a falsy non-null value (${JSON.stringify(handler)}), expected a function or createHandler result`);
-                            return;
-                        }
-                        if (strict && typeof handler !== 'function' && !isRouteConfig(handler)) {
-                            log('error', `❌ Failed to load route: ${filePath}`);
-                            log('error', `   ❌ In strict mode, only functions or createHandler results are allowed`);
-                            log('error', `   ❌ Current export type: ${typeof handler}`);
-                            log('error', `   ❌ Correct ways:`);
-                            log('error', `      ✅ export default async (ctx) => { ... }`);
-                            log('error', `      ✅ export default createHandler(async (ctx) => { ... }, meta)`);
-                            log('error', `      ❌ Not supported: export default { handler, meta }`);
-                            log('error', `      💡 Tip: You can set strict: false to disable strict checking`);
-                            return;
-                        }
-                        const namedExports = Object.keys(module).filter(key => key !== 'default');
-                        if (namedExports.length > 0) {
-                            log('error', `❌ Failed to load route: ${filePath}`);
-                            log('error', `   ❌ File can only have default export, named exports are not allowed`);
-                            log('error', `   ❌ Detected named exports: ${namedExports.join(', ')}`);
-                            return;
-                        }
-                        if (isRouteConfig(handler)) {
-                            routeMeta = handler.meta;
-                            middlewares = handler.middlewares;
-                            handler = handler.handler;
-                        }
-                        else if (typeof handler === 'function') {
-                            // routeMeta remains undefined, use global default
-                        }
-                        else if (typeof handler === 'object' && handler !== null) {
-                            if (typeof handler.handler === 'function') {
-                                log('warn', `⚠️  Warning: ${filePath}`);
-                                log('warn', `   ⚠️  Detected non-recommended export method (non-strict mode)`);
-                                routeMeta = handler.meta;
-                                middlewares = handler.middlewares;
-                                handler = handler.handler;
-                            }
-                            else {
-                                log('error', `❌ Failed to load route: ${filePath}`);
-                                log('error', `   ❌ Exported object must contain handler function`);
-                                return;
-                            }
-                        }
-                        else {
-                            const handlerType = typeof handler;
-                            log('error', `❌ Failed to load route: ${filePath}`);
-                            log('error', `   ❌ Unsupported export type: ${handlerType}`);
-                            log('error', `   ❌ Only the following ways are allowed:`);
-                            log('error', `      ✅ export default async (ctx) => { ... }`);
-                            log('error', `      ✅ export default createHandler(async (ctx) => { ... }, meta)`);
-                            return;
-                        }
-                        const authResult = resolveAuth({
-                            routePath,
-                            method,
-                            routeMeta,
-                            defaultRequiresAuth,
-                            forcePublic,
-                            forceProtected,
-                            prefix,
-                        });
-                        tracker.addMatch(authResult.matchedPublicPattern, authResult.matchedProtectedPattern);
-                        if (routeMeta?.requiresAuth !== undefined) {
-                            // Explicit createHandler meta wins over any force pattern — report the
-                            // override, not a "both matched" conflict (matches staticAutoRouter).
-                            if (authResult.matchedProtectedPattern) {
-                                tracker.addOverride(routePath, authResult.matchedProtectedPattern, 'forceProtected');
-                            }
-                            else if (authResult.matchedPublicPattern) {
-                                tracker.addOverride(routePath, authResult.matchedPublicPattern, 'forcePublic');
-                            }
-                        }
-                        else if (authResult.matchedPublicPattern && authResult.matchedProtectedPattern) {
-                            tracker.addConflict(routePath, authResult.matchedPublicPattern, authResult.matchedProtectedPattern);
-                        }
-                        const requiresAuth = authResult.requiresAuth;
-                        const authMark = requiresAuth ? ' 🔒' : '';
-                        routeLogLines.push({
-                            path: routePath,
-                            method: method.toUpperCase(),
-                            line: `✅ ${method.toUpperCase().padEnd(7)} ${routePath}${authMark}`,
-                        });
-                        const routeInfo = { method: method.toUpperCase(), path: routePath, requiresAuth };
-                        if (routeMeta) {
-                            routeInfo.meta = routeMeta;
-                        }
-                        app.$routes.all.push(routeInfo);
-                        if (requiresAuth) {
-                            app.$routes.protectedRoutes.push({ method: method.toUpperCase(), path: routePath });
-                        }
-                        else {
-                            app.$routes.publicRoutes.push({ method: method.toUpperCase(), path: routePath });
-                        }
-                        app[method](routePath, ...(middlewares ?? []), handler);
-                    }
-                    catch (err) {
-                        log('error', `❌ Failed to load route: ${filePath}`);
-                        log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`);
-                    }
-                })();
-                importPromises.push(importPromise);
-            }
-        }
-    }
-    log('info', `🔄 Scanning controller directory: ${dir}`);
-    const fullDir = resolve(dir);
-    try {
-        scanDirectory(fullDir);
-    }
-    catch (err) {
-        log('error', `❌ Failed to scan directory: ${fullDir}`);
-        log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`);
+function readController(module, strict, filePath, log) {
+    const handler = module.default;
+    if (handler == null)
         return;
+    if (!handler) {
+        throw new Error(`Default export is a falsy non-null value (${JSON.stringify(handler)}), expected a function or createHandler result`);
     }
-    await Promise.all(importPromises);
-    routeLogLines.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-    for (const { line } of routeLogLines) {
-        log('info', line);
+    if (strict && typeof handler !== 'function' && !isRouteConfig(handler)) {
+        throw new Error(`In strict mode, only functions or createHandler results are allowed (got ${typeof handler})`);
     }
-    tracker.logWarnings(log, forcePublic, forceProtected);
-    log('info', `📋 Registered routes:`);
-    if (app.$routes.all.length === 0) {
-        log('warn', `⚠️  No routes registered!`);
+    const namedExports = Object.keys(module).filter(key => key !== 'default');
+    if (namedExports.length) {
+        throw new Error(`File can only have default export, named exports are not allowed: ${namedExports.join(', ')}`);
     }
-    else {
-        log('info', `   Total: ${app.$routes.all.length}`);
-        log('info', `   Public: ${app.$routes.publicRoutes.length}`);
-        log('info', `   Protected: ${app.$routes.protectedRoutes.length}`);
+    if (isRouteConfig(handler))
+        return handler;
+    if (typeof handler === 'function')
+        return { handler: handler };
+    if (typeof handler === 'object') {
+        if (!('handler' in handler) || typeof handler.handler !== 'function')
+            throw new Error('Exported object must contain handler function');
+        log('warn', `⚠️  Warning: ${filePath}`);
+        log('warn', '   ⚠️  Detected non-recommended export method (non-strict mode)');
+        return handler;
     }
+    throw new Error(`Unsupported export type: ${typeof handler}`);
+}
+function importController(filePath) {
+    return import(pathToFileURL(filePath).href);
+}
+async function loadRoutes(app, configs) {
+    const registrations = [];
+    const candidates = [];
+    for (const config of configs) {
+        const registration = createRegistration(app, config);
+        const { log } = registration;
+        log('info', `🔄 Scanning controller directory: ${config.dir}`);
+        try {
+            for (const route of discoverRoutes(config.dir, { prefix: config.prefix, ignore: config.ignore, log })) {
+                candidates.push({ ...route, registration, strict: config.strict });
+            }
+            registrations.push(registration);
+        }
+        catch (err) {
+            log('error', `❌ Failed to scan directory: ${resolve(config.dir)}`);
+            log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
+    candidates.sort(compareRouteOrder);
+    // Preload independent shapes concurrently. Don't execute duplicate modules
+    // for their side effects; keep them as fallbacks if an earlier candidate fails.
+    const scheduled = new Set(app.$registeredRoutes);
+    const imports = await Promise.allSettled(candidates.map(route => {
+        const key = routeDedupeKey(route.method, route.path);
+        if (scheduled.has(key))
+            return undefined;
+        scheduled.add(key);
+        return importController(route.filePath);
+    }));
+    for (const [i, route] of candidates.entries()) {
+        const { registration, strict, filePath } = route;
+        if (registration.skipDuplicate(route))
+            continue;
+        try {
+            const result = imports[i];
+            if (result.status === 'rejected')
+                throw result.reason;
+            const module = result.value ?? await importController(filePath);
+            const config = readController(module, strict, filePath, registration.log);
+            if (config)
+                await registration.register(route, config);
+        }
+        catch (err) {
+            registration.log('error', `❌ Failed to load route: ${filePath}`);
+            registration.log('error', `   ❌ ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
+    for (const registration of registrations)
+        registration.summarize();
 }
 
 /**
@@ -724,50 +760,21 @@ function autoRouter(options = {}) {
         if (!app) {
             throw new Error('Auto-router plugin requires an application instance');
         }
-        for (const finalOptions of expandedOptionsArray) {
-            await loadRoutes(app, finalOptions);
-        }
+        await loadRoutes(app, expandedOptionsArray);
     };
 }
 
 /** Static router plugin for runtimes without filesystem access. */
 function staticAutoRouter(options) {
-    const { routes, defaultRequiresAuth = false, forcePublic, forceProtected, logging = true, onLog, } = options;
-    const log = (level, message) => {
-        if (onLog) {
-            onLog(level, message);
-            return;
-        }
-        if (!logging)
-            return;
-        switch (level) {
-            case 'info':
-                console.log(message);
-                break;
-            case 'warn':
-                console.warn(message);
-                break;
-            case 'error':
-                console.error(message);
-                break;
-        }
-    };
+    const { routes, defaultRequiresAuth = false, logging = true } = options;
     return async function (app) {
         if (!app) {
             throw new Error('Static auto-router plugin requires an application instance');
         }
-        if (!app.$routes) {
-            app.$routes = { publicRoutes: [], protectedRoutes: [], all: [] };
-        }
-        if (!app.$registeredRoutes) {
-            app.$registeredRoutes = new Set();
-        }
-        const registeredRoutes = app.$registeredRoutes;
-        const tracker = new ForcePatternTracker();
+        const { log, register, summarize } = createRegistration(app, { ...options, defaultRequiresAuth, logging });
         log('info', `🔄 Loading ${routes.length} static routes`);
-        const routeLogLines = [];
-        for (const { method, path: routePath, handler: rawHandler } of routes) {
-            const normalizedMethod = method.toLowerCase();
+        for (const route of [...routes].sort(compareRouteOrder)) {
+            const { path: routePath, handler } = route;
             // Reject routes whose path uses the file-name [param] syntax — static routes
             // must be written in Express-style `:param` form directly.
             if (routePath.includes('[') || routePath.includes(']')) {
@@ -781,88 +788,30 @@ function staticAutoRouter(options) {
                 log('error', `❌ Skip route ${routePath}: use Express-style :param (e.g. '/users/:id') — file-name [param] syntax is not valid in static routes`);
                 continue;
             }
-            const routeKey = `${normalizedMethod.toUpperCase()} ${normalizeParamNames(routePath)}`;
-            if (registeredRoutes.has(routeKey)) {
-                log('error', `❌ Duplicate route: ${routeKey} — skipped`);
-                continue;
-            }
-            registeredRoutes.add(routeKey);
-            let handler = rawHandler;
-            let routeMeta;
-            let routeMiddlewares;
-            if (handler === undefined || handler === null) {
+            let config;
+            if (handler == null) {
                 log('error', `❌ Skip route ${routePath}: handler is null/undefined`);
                 continue;
             }
-            if (isRouteConfig(handler)) {
-                routeMeta = handler.meta;
-                routeMiddlewares = handler.middlewares;
-                handler = handler.handler;
+            else if (typeof handler === 'function') {
+                config = { handler: handler };
             }
-            else if (typeof handler === 'function') ;
-            else if (typeof handler === 'object' && handler !== null && typeof handler.handler === 'function') {
-                const raw = handler;
-                routeMeta = raw.meta;
-                routeMiddlewares = raw.middlewares;
-                handler = raw.handler;
+            else if (typeof handler === 'object' && 'handler' in handler && typeof handler.handler === 'function') {
+                // Static routes also accept unbranded { handler, meta, middlewares } objects.
+                config = handler;
             }
             else {
                 log('error', `❌ Skip route ${routePath}: invalid handler type (expected function or createHandler result)`);
                 continue;
             }
-            const authResult = resolveAuth({
-                routePath,
-                method: normalizedMethod,
-                routeMeta,
-                defaultRequiresAuth,
-                forcePublic,
-                forceProtected,
-            });
-            tracker.addMatch(authResult.matchedPublicPattern, authResult.matchedProtectedPattern);
-            if (routeMeta?.requiresAuth !== undefined) {
-                if (authResult.matchedProtectedPattern) {
-                    tracker.addOverride(routePath, authResult.matchedProtectedPattern, 'forceProtected');
-                }
-                else if (authResult.matchedPublicPattern) {
-                    tracker.addOverride(routePath, authResult.matchedPublicPattern, 'forcePublic');
-                }
+            try {
+                await register(route, config);
             }
-            else if (authResult.matchedPublicPattern && authResult.matchedProtectedPattern) {
-                tracker.addConflict(routePath, authResult.matchedPublicPattern, authResult.matchedProtectedPattern);
+            catch (err) {
+                log('error', `❌ Skip route ${routePath}: ${err instanceof Error ? err.message : String(err)}`);
             }
-            const authMark = authResult.requiresAuth ? ' 🔒' : '';
-            routeLogLines.push({
-                path: routePath,
-                method: normalizedMethod.toUpperCase(),
-                line: `✅ ${normalizedMethod.toUpperCase().padEnd(7)} ${routePath}${authMark}`,
-            });
-            const routeInfo = { method: normalizedMethod.toUpperCase(), path: routePath, requiresAuth: authResult.requiresAuth };
-            if (routeMeta) {
-                routeInfo.meta = routeMeta;
-            }
-            app.$routes.all.push(routeInfo);
-            if (authResult.requiresAuth) {
-                app.$routes.protectedRoutes.push({ method: normalizedMethod.toUpperCase(), path: routePath });
-            }
-            else {
-                app.$routes.publicRoutes.push({ method: normalizedMethod.toUpperCase(), path: routePath });
-            }
-            app[normalizedMethod](routePath, ...(routeMiddlewares ?? []), handler);
         }
-        routeLogLines.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-        for (const { line } of routeLogLines) {
-            log('info', line);
-        }
-        tracker.logWarnings(log, forcePublic, forceProtected);
-        log('info', `📋 Registered routes:`);
-        if (app.$routes.all.length === 0) {
-            log('warn', `⚠️  No routes registered!`);
-        }
-        else {
-            log('info', `   Total: ${app.$routes.all.length}`);
-            log('info', `   Public: ${app.$routes.publicRoutes.length}`);
-            log('info', `   Protected: ${app.$routes.protectedRoutes.length}`);
-        }
+        summarize();
     };
 }
 

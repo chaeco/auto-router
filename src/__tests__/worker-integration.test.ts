@@ -1,6 +1,6 @@
 import { generateManifest } from '../build-worker-manifest'
 import { createWorkerRouter, type WorkerManifestRoute, type WorkerRouteContext } from '../worker-manifest'
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync } from 'fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
@@ -93,9 +93,9 @@ describe('Worker integration (end-to-end)', () => {
 
     // Verify manifest content structure
     expect(manifestContent).toContain('export const routes: WorkerManifestRoute[] = [')
-    expect(manifestContent).toContain("{ pattern: '/api/users', method: 'GET'")
-    expect(manifestContent).toContain("{ pattern: '/api/users', method: 'POST'")
-    expect(manifestContent).toContain("{ pattern: '/api/:id', method: 'GET'")
+    expect(manifestContent).toContain('{ pattern: "/api/users", method: "GET"')
+    expect(manifestContent).toContain('{ pattern: "/api/users", method: "POST"')
+    expect(manifestContent).toContain('{ pattern: "/api/:id", method: "GET"')
   })
 
   it('handles nested routes end-to-end', async () => {
@@ -172,30 +172,16 @@ describe('Worker integration (end-to-end)', () => {
     const res = await router.fetch(req, {}, {} as ExecutionContext)
     expect(await res.json()).toEqual({ userId: '42', postId: '99' })
 
-    expect(manifestContent).toContain("{ pattern: '/api/:userId/:postId', method: 'GET'")
+    expect(manifestContent).toContain('{ pattern: "/api/:userId/:postId", method: "GET"')
   })
 
-  it('treats case-variant param patterns as duplicates (registered pattern keeps case)', async () => {
-    // Only runs on case-sensitive filesystems (macOS/Windows fold the two
-    // file names into one). 仅大小写敏感的文件系统上运行（macOS/Windows
-    // 会把两个文件名折叠为一个）。
-    const probe = join(testDir, 'case-probe')
-    mkdirSync(probe, { recursive: true })
-    writeFileSync(join(probe, 'probe-A.ts'), '')
-    // On a case-insensitive FS, probe-a.ts resolves to the same file and
-    // "exists"; on a case-sensitive FS it does not yet exist.
-    // 大小写不敏感的 FS 上 probe-a.ts 会解析到同一文件而"存在"；大小写敏感
-    // 的 FS 上它此时还不存在。
-    const caseSensitive = !existsSync(join(probe, 'probe-a.ts'))
-    rmSync(probe, { recursive: true, force: true })
-    if (!caseSensitive) return
-
+  it('deduplicates param shapes and keeps the winning pattern and import', () => {
     const controllersDir = join(testDir, 'controllers')
     const outputFile = join(testDir, 'routes.ts')
     mkdirSync(controllersDir, { recursive: true })
 
     writeFileSync(join(controllersDir, 'get-[userId].ts'), 'export default async (ctx) => {}')
-    writeFileSync(join(controllersDir, 'get-[USERID].ts'), 'export default async (ctx) => {}')
+    writeFileSync(join(controllersDir, 'get-[user_key].ts'), 'export default async (ctx) => {}')
 
     const manifestContent = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
@@ -203,7 +189,8 @@ describe('Worker integration (end-to-end)', () => {
     expect(importCount).toBe(1)
     const routeEntries = (manifestContent.match(/{ pattern:/g) || []).length
     expect(routeEntries).toBe(1)
-    expect(manifestContent).toContain("{ pattern: '/api/:userId', method: 'GET'")
+    expect(manifestContent).toContain('{ pattern: "/api/:userId", method: "GET"')
+    expect(manifestContent).toContain('"./controllers/get-[userId]"')
   })
 
   it('custom error handlers work with generated routes', async () => {

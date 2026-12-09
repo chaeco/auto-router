@@ -23,8 +23,8 @@ describe('generateManifest', () => {
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
     expect(manifest).toContain("import handler_get_users from")
-    expect(manifest).toContain("/controllers/get-users'")
-    expect(manifest).toContain("{ pattern: '/api/users', method: 'GET', handler: handler_get_users }")
+    expect(manifest).toContain('/controllers/get-users"')
+    expect(manifest).toContain('{ pattern: "/api/users", method: "GET", handler: handler_get_users }')
   })
 
   it('generates manifest for a bracketed filename', () => {
@@ -36,8 +36,8 @@ describe('generateManifest', () => {
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
     expect(manifest).toContain("import handler_get_id from")
-    expect(manifest).toContain("/controllers/get-[id]'")
-    expect(manifest).toContain("{ pattern: '/api/:id', method: 'GET', handler: handler_get_id }")
+    expect(manifest).toContain('/controllers/get-[id]"')
+    expect(manifest).toContain('{ pattern: "/api/:id", method: "GET", handler: handler_get_id }')
   })
 
   it('generates manifest for a nested file', () => {
@@ -49,8 +49,8 @@ describe('generateManifest', () => {
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
     expect(manifest).toContain("import handler_auth_post_login from")
-    expect(manifest).toContain("/controllers/auth/post-login'")
-    expect(manifest).toContain("{ pattern: '/api/auth/login', method: 'POST', handler: handler_auth_post_login }")
+    expect(manifest).toContain('/controllers/auth/post-login"')
+    expect(manifest).toContain('{ pattern: "/api/auth/login", method: "POST", handler: handler_auth_post_login }')
   })
 
   it('sanitizes import identifiers', () => {
@@ -75,7 +75,7 @@ describe('generateManifest', () => {
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
     expect(manifest).toContain("import handler_get_users from")
-    expect(manifest).toContain("/controllers/get-users'")
+    expect(manifest).toContain('/controllers/get-users"')
   })
 
   it('normalizes prefix by stripping trailing slash', () => {
@@ -86,7 +86,7 @@ describe('generateManifest', () => {
 
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api/', ext: 'ts' })
 
-    expect(manifest).toContain("{ pattern: '/api/users', method: 'GET'")
+    expect(manifest).toContain('{ pattern: "/api/users", method: "GET"')
     expect(manifest).not.toContain('/api//users')
   })
 
@@ -98,7 +98,7 @@ describe('generateManifest', () => {
 
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '', ext: 'ts' })
 
-    expect(manifest).toContain("{ pattern: '/users', method: 'GET'")
+    expect(manifest).toContain('{ pattern: "/users", method: "GET"')
   })
 
   it('generates empty routes array for empty directory', () => {
@@ -136,7 +136,7 @@ describe('generateManifest', () => {
 
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
-    expect(manifest).toContain("pattern: '/api/:id'")
+    expect(manifest).toContain('pattern: "/api/:id"')
     expect(manifest).not.toContain('get_[a][b]')
     expect(manifest).not.toContain('get_[user-id]')
   })
@@ -166,26 +166,27 @@ describe('generateManifest', () => {
     console.warn = originalWarn
   })
 
-  it('sorts routes with specific paths before wildcards', () => {
+  it('emits routes in segment-specific order, ignoring names of earlier parameters', () => {
     const controllersDir = join(testDir, 'controllers')
     const outputFile = join(testDir, 'output', 'routes.ts')
     mkdirSync(controllersDir, { recursive: true })
-    writeFileSync(join(controllersDir, 'post-users.ts'), 'export default async (ctx) => {}')
-    writeFileSync(join(controllersDir, 'get-users.ts'), 'export default async (ctx) => {}')
-    writeFileSync(join(controllersDir, 'get-[id].ts'), 'export default async (ctx) => {}')
+    for (const name of ['get-[a]-[b]', 'get-[z]-settings', 'get-[id]', 'get-users-[id]', 'post-users', 'get-users']) {
+      writeFileSync(join(controllersDir, `${name}.ts`), 'export default () => {}')
+    }
 
     const manifest = generateManifest({ controllersDir, outputFile, prefix: '/api', ext: 'ts' })
 
     const lines = manifest.split('\n')
     const routeLines = lines.filter(line => line.includes("{ pattern:"))
 
-    // Specific paths (/api/users) should come before wildcards (/api/:id)
-    expect(routeLines[0]).toContain("'/api/users'")
-    expect(routeLines[0]).toContain("'GET'")
-    expect(routeLines[1]).toContain("'/api/users'")
-    expect(routeLines[1]).toContain("'POST'")
-    expect(routeLines[2]).toContain("'/api/:id'")
-    expect(routeLines[2]).toContain("'GET'")
+    expect(routeLines).toEqual([
+      '"/api/users", method: "GET"',
+      '"/api/users", method: "POST"',
+      '"/api/users/:id", method: "GET"',
+      '"/api/:id", method: "GET"',
+      '"/api/:z/settings", method: "GET"',
+      '"/api/:a/:b", method: "GET"',
+    ].map(entry => expect.stringContaining(entry)))
   })
 
   it('includes regenerate command in header comment', () => {
@@ -231,7 +232,7 @@ describe('generateManifest', () => {
 
     expect(manifest).toContain('handler_get_valid')
     expect(manifest).not.toContain('handler_get_broken')
-    expect(manifest).toContain("{ pattern: '/api/valid', method: 'GET'")
+    expect(manifest).toContain('{ pattern: "/api/valid", method: "GET"')
   })
 
   it('skips unreadable subdirectories and continues scanning', () => {
@@ -260,7 +261,7 @@ describe('generateManifest', () => {
     // Public route should be included, secret route should be skipped
     expect(manifest).toContain('handler_get_public')
     expect(manifest).not.toContain('handler_secret_get_secret')
-    expect(manifest).toContain("{ pattern: '/api/public', method: 'GET'")
+    expect(manifest).toContain('{ pattern: "/api/public", method: "GET"')
 
     // Restore permissions for cleanup
     try { chmodSync(secretSubDir, 0o755) } catch {}
@@ -293,7 +294,7 @@ describe('generateManifest', () => {
 
     expect(manifest).toContain('handler_get_users')
     expect(manifest).not.toContain('handler_secret')
-    expect(manifest).toContain("{ pattern: '/api/users'")
+    expect(manifest).toContain('{ pattern: "/api/users"')
     expect(manifest).toContain("--ignore '^__'")
   })
 
@@ -326,7 +327,7 @@ describe('generateManifest', () => {
 
     // Dir-scoped pattern ignores the admin/ folder but not post-admin.ts
     expect(manifest).toContain('handler_post_admin')
-    expect(manifest).toContain("{ pattern: '/api/admin', method: 'POST'")
+    expect(manifest).toContain('{ pattern: "/api/admin", method: "POST"')
     expect(manifest).not.toContain('handler_admin_get')
   })
 })

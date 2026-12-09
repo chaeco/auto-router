@@ -1,4 +1,5 @@
 import { isRouteConfig, type RouteMiddleware } from './handler'
+import { compareSegments, pathSegments, routeDedupeKey } from './route-order'
 
 // ExecutionContext type for Cloudflare Workers — users should install @cloudflare/workers-types
 // If not available, falls back to unknown
@@ -35,16 +36,13 @@ export interface WorkerRouterOptions<TEnv = unknown, TCtx = ExecutionContext> {
 
 type MatchResult = { params: Record<string, string> } | null
 
-function matchRoute(pattern: string, pathname: string): MatchResult {
-  const patternSegments = pattern.split('/').filter(Boolean)
-  const pathSegments = pathname.split('/').filter(Boolean)
-
-  if (patternSegments.length !== pathSegments.length) return null
+function matchRoute(patternSegments: string[], requestSegments: string[]): MatchResult {
+  if (patternSegments.length !== requestSegments.length) return null
 
   const params: Record<string, string> = {}
   for (let i = 0; i < patternSegments.length; i++) {
     const patternSegment = patternSegments[i]
-    const valueSegment = pathSegments[i]
+    const valueSegment = requestSegments[i]
     if (patternSegment.startsWith(':')) {
       // decodeURIComponent can throw URIError on malformed sequences
       // Return null (no match) instead of crashing the entire request
@@ -65,8 +63,14 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
 ): { fetch: (req: Request, env: TEnv, ctx: TCtx) => Promise<Response> } {
   const { routes, notFound, onError } = options
 
-  // Unwrap createHandler results once at construction time
-  const resolved = routes.map(route => {
+  const seen = new Set<string>()
+  // Keep the first declaration for each shape without mutating the caller's list.
+  const resolved = routes.filter(route => {
+    const key = routeDedupeKey(route.method, route.pattern)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).map(route => {
     let handler = route.handler
     let middlewares = route.middlewares
     if (isRouteConfig(handler)) {
@@ -74,18 +78,20 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
       middlewares = (handler.middlewares ?? []).concat(route.middlewares ?? [])
       handler = handler.handler
     }
-    return { pattern: route.pattern, method: route.method.toUpperCase(), handler, middlewares }
-  })
+    return { segments: pathSegments(route.pattern), method: route.method.toUpperCase(), handler, middlewares }
+  }).sort((a, b) => compareSegments(a.segments, b.segments))
 
   return {
     async fetch(req: Request, env: TEnv, ctx: TCtx): Promise<Response> {
       const url = new URL(req.url)
       const pathname = url.pathname
+      const segments = pathSegments(pathname)
+      const method = req.method.toUpperCase()
 
       let matched: { handler: unknown; middlewares?: RouteMiddleware<WorkerRouteContext<TEnv, TCtx>>[]; params: Record<string, string> } | null = null
       for (const route of resolved) {
-        if (route.method !== req.method.toUpperCase()) continue
-        const result = matchRoute(route.pattern, pathname)
+        if (route.method !== method) continue
+        const result = matchRoute(route.segments, segments)
         if (result) {
           matched = { handler: route.handler, middlewares: route.middlewares, params: result.params }
           break

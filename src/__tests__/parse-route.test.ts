@@ -1,4 +1,5 @@
-import { parseRouteName, parseDirectorySegment, validateRouteName, validateDirectorySegment, normalizeParamNames } from '../parse-route'
+import { parseRouteName, parseDirectorySegment, validateRouteName, validateDirectorySegment } from '../parse-route'
+import { routeDedupeKey } from '../route-order'
 
 describe('parseRouteName', () => {
   it('converts [param] to :param (case preserved)', () => {
@@ -176,25 +177,13 @@ describe('validateDirectorySegment', () => {
   })
 })
 
-describe('normalizeParamNames', () => {
-  it('folds param-name casing for duplicate detection', () => {
-    expect(normalizeParamNames('/api/users/:UserId')).toBe('/api/users/:userid')
-    expect(normalizeParamNames('/api/users/:USERID')).toBe('/api/users/:userid')
-    expect(normalizeParamNames('/api/users/:userId/posts/:PostId')).toBe('/api/users/:userid/posts/:postid')
-  })
-
-  it('does NOT fold underscore variants — user_id is a distinct name', () => {
-    expect(normalizeParamNames('/api/users/:user_id')).toBe('/api/users/:user_id')
-    expect(normalizeParamNames(':user_id')).not.toBe(':userid')
-  })
-
-  it('accepts both bracket and colon param forms', () => {
-    expect(normalizeParamNames('[UserId]-[PostId]')).toBe('[userid]-[postid]')
-    expect(normalizeParamNames(':UserId/posts/:PostId')).toBe(':userid/posts/:postid')
-  })
-
-  it('leaves static text untouched', () => {
-    expect(normalizeParamNames('/api/users/posts')).toBe('/api/users/posts')
-    expect(normalizeParamNames('/api/user-info')).toBe('/api/user-info')
+describe('route identity', () => {
+  it('ignores parameter names but preserves positions, static text and methods', () => {
+    const path = '/api/' + parseRouteName('[UserId]-posts-[post_id]')
+    const key = routeDedupeKey('get', path)
+    expect(key).toBe(routeDedupeKey('GET', '/api/:id/posts/:slug'))
+    expect(key).not.toBe(routeDedupeKey('GET', '/api/posts/:id/:slug'))
+    expect(key).not.toBe(routeDedupeKey('GET', '/api/:id/Posts/:slug'))
+    expect(key).not.toBe(routeDedupeKey('POST', path))
   })
 })

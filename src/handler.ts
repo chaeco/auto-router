@@ -4,13 +4,13 @@
  * Supports both single-context and dual-parameter frameworks via two generic params.
  *
  * - Single-context (default, TRes = void): (ctx: TCtx) => any
- *  适用于：Hoa、Koa、Fastify 等单 context 框架
+ *   For single-context handlers (e.g. Hoa). Middleware compatibility is host-specific.
  * - Dual-parameter (TRes provided): (req: TCtx, res: TRes) => any
  *  适用于：Express 等 (req, res) 双参数框架
  *
  * @example Hoa / Koa style:    RouteHandler<HoaContext>
  * @example Express style:      RouteHandler<express.Request, express.Response>
- * @example Fastify style:      RouteHandler<FastifyRequest>
+ * @example Request/reply:      RouteHandler<FastifyRequest, FastifyReply>
  * @example Generic (any):      RouteHandler  (default TCtx = any, TRes = void)
  */
 export type RouteHandler<TCtx = any, TRes = void> =
@@ -33,9 +33,7 @@ export type RouteMiddleware<TCtx = any> = (ctx: TCtx, next: () => Promise<any> |
  */
 export interface RouteMeta {
   /**
-   * Whether JWT authentication is required (default: false)
-   * true: This interface requires a valid JWT token
-   * false: This interface is public, no JWT authentication required
+   * Legacy route classification flag; does not enforce authentication.
    */
   requiresAuth?: boolean
 
@@ -46,25 +44,28 @@ export interface RouteMeta {
   [key: string]: unknown
 }
 
+// Keep the compatibility fields identical on declaration and registry reads.
+type DeclaredMeta<TMeta extends object> = TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>
+
 /** Route information interface */
-export interface RouteInfo {
+export interface RouteInfo<TMeta extends object = RouteMeta> {
   method: string
   path: string
   requiresAuth?: boolean
   /** Route metadata provided via createHandler (summary, tags, description, etc.) */
-  meta?: RouteMeta
+  meta?: DeclaredMeta<TMeta>
 }
 
 /** Application routes registry interface */
-export interface AppRoutesRegistry {
+export interface AppRoutesRegistry<TMeta extends object = RouteMeta> {
   publicRoutes: Array<{ method: string; path: string }>
   protectedRoutes: Array<{ method: string; path: string }>
-  all: RouteInfo[]
+  all: RouteInfo<TMeta>[]
 }
 
 /** Minimal application interface that auto-router attaches to. */
-export interface AppLike {
-  $routes?: AppRoutesRegistry
+export interface AppLike<TMeta extends object = RouteMeta> {
+  $routes?: AppRoutesRegistry<TMeta>
   $registeredRoutes?: Set<string>
   [method: string]: unknown
 }
@@ -73,9 +74,9 @@ export interface AppLike {
  * Route handler configuration interface
  * Only supports return value of createHandler function
  */
-export interface RouteConfig<TCtx = any, TRes = void> {
+export interface RouteConfig<TCtx = any, TRes = void, TMeta extends object = RouteMeta> {
   handler: RouteHandler<TCtx, TRes>
-  meta?: RouteMeta
+  meta?: DeclaredMeta<TMeta>
   /** Route-level middleware chain, registered before the handler */
   middlewares?: RouteMiddleware<TCtx>[]
 }
@@ -93,12 +94,12 @@ export interface RouteConfig<TCtx = any, TRes = void> {
  * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
  *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
  */
-export function createHandler<TCtx = any, TRes = void>(
+export function createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
   handler: RouteHandler<TCtx, TRes>,
-  meta?: RouteMeta,
+  meta?: DeclaredMeta<TMeta>,
   middlewares?: RouteMiddleware<TCtx>[]
-): RouteConfig<TCtx, TRes> {
-  const config: RouteConfig<TCtx, TRes> & { __routeConfigBrand: true } = {
+): RouteConfig<TCtx, TRes, TMeta> {
+  const config: RouteConfig<TCtx, TRes, TMeta> & { __routeConfigBrand: true } = {
     handler,
     // Normalize empty object {} to undefined so callers can safely use `if (config.meta)`
     meta: (meta && Object.keys(meta).length > 0) ? meta : undefined,

@@ -370,8 +370,10 @@ export default createHandler(
 )
 ```
 
-Works with file-based `autoRouter`, `staticAutoRouter`, and `createWorkerRouter`
-(Workers run middlewares as a Koa-style chain).
+This validator example targets Hoa's context. Worker also takes `(ctx, next)`
+but exposes a Fetch Request, not Hoa's parsed request; Express has its own signature.
+A Worker middleware that only does `await next()` preserves a downstream Response.
+Use your own middleware for authentication; metadata alone never enforces it.
 
 ## Scenario 14: Ignore — skip files/folders by regex
 

@@ -1,4 +1,4 @@
-import { createHandler } from '../../../src'
+import { createHandler } from '@chaeco/auto-router'
 
 /**
  * GET /api/users/:userId/posts/:id
@@ -8,7 +8,7 @@ import { createHandler } from '../../../src'
  */
 export default createHandler(
   async (ctx: any) => {
-    const { userId, id } = ctx.params
+    const { userId, id } = ctx.req.params
 
     // 1. Check params exist
     if (!userId || !id) {

@@ -1,11 +1,9 @@
-#!/usr/bin/env node
-
-import { mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'fs'
 import { dirname, relative, resolve, sep } from 'path'
 import { pathToFileURL } from 'url'
 import { discoverRoutes, type DiscoveredRoute } from './scan-controllers'
 import { compileIgnorePatterns, type IgnorePattern } from './ignore'
-import { compareRouteOrder, routeDedupeKey } from './route-order'
+import { compareRouteOrder, pathSegments, workerRouteKey } from './route-order'
 
 interface GenerateManifestOptions {
   controllersDir: string
@@ -14,6 +12,7 @@ interface GenerateManifestOptions {
   ext: string
   /** Regex patterns (string source or RegExp) matched against entry basenames to skip. */
   ignore?: IgnorePattern[]
+  failOnDuplicate?: boolean
 }
 
 function allocateAlias(relativePath: string, used: Set<string>): string {
@@ -31,6 +30,7 @@ function literal(value: string): string {
 function regenerateHint(options: GenerateManifestOptions): string {
   const { controllersDir, outputFile, prefix, ext } = options
   const args = [controllersDir, outputFile, '--prefix', prefix]
+  if (options.failOnDuplicate) args.push('--fail-on-duplicate')
   if (ext !== 'ts') args.push('--ext', ext)
   for (const entry of options.ignore ?? []) {
     if (typeof entry === 'string') args.push('--ignore', entry)
@@ -50,23 +50,29 @@ export function generateManifest(options: GenerateManifestOptions): string {
   const normalizedPrefix = prefix.length > 1 && prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
   let routes: DiscoveredRoute[]
   try {
-    routes = discoverRoutes(controllersDir, { prefix: normalizedPrefix, ext, ignore })
+    routes = discoverRoutes(controllersDir, {
+      prefix: normalizedPrefix, ext, ignore,
+      log: (level, message) => console[level === 'info' ? 'log' : level](message),
+    })
   } catch (err) {
     throw new Error(`Failed to scan directory: ${err instanceof Error ? err.message : String(err)}`)
   }
 
   const outputDir = dirname(resolve(outputFile))
-  const seen = new Set<string>()
+  const seen = new Map<string, DiscoveredRoute>()
   const aliases = new Set<string>()
   const imports: string[] = []
   const entries: string[] = []
   for (const route of routes.sort(compareRouteOrder)) {
-    const key = routeDedupeKey(route.method, route.path)
-    if (seen.has(key)) {
-      console.warn(`⚠️  Duplicate route skipped: ${key}`)
+    const key = workerRouteKey(route.method, pathSegments(route.path))
+    const kept = seen.get(key)
+    if (kept) {
+      const detail = `${key} (first ${kept.filePath}, duplicate ${route.filePath})`
+      if (options.failOnDuplicate) throw new Error(`Duplicate route: ${detail}`)
+      console.warn(`⚠️  Duplicate route skipped: ${detail}`)
       continue
     }
-    seen.add(key)
+    seen.set(key, route)
 
     const alias = allocateAlias(relative(controllersDir, route.filePath), aliases)
     const fromOutput = relative(outputDir, route.filePath).replace(/\.(ts|js)$/, '').split(sep).join('/')
@@ -94,10 +100,12 @@ function parseArgs(argv: string[]): {
   prefix: string
   ext: string
   ignore: string[]
+  failOnDuplicate: boolean
 } | null {
   const positional: string[] = []
   let prefix = '/api'
   let ext = 'ts'
+  let failOnDuplicate = false
   const ignore: string[] = []
 
   for (let i = 0; i < argv.length; i++) {
@@ -106,6 +114,8 @@ function parseArgs(argv: string[]): {
       prefix = argv[++i] ?? '/api'
     } else if (arg === '--ext') {
       ext = argv[++i] || 'ts'
+    } else if (arg === '--fail-on-duplicate') {
+      failOnDuplicate = true
     } else if (arg === '--ignore') {
       const pattern = argv[++i]
       if (pattern === undefined) {
@@ -119,7 +129,7 @@ function parseArgs(argv: string[]): {
   }
 
   if (positional.length < 2) {
-    console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]...')
+    console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]')
     return null
   }
 
@@ -129,11 +139,14 @@ function parseArgs(argv: string[]): {
     prefix,
     ext,
     ignore,
+    failOnDuplicate,
   }
 }
 
-// CLI entry point
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// On POSIX the installed npm bin is a symlink, unlike a direct node dist/... invocation.
+const invoked = process.argv[1]
+if (invoked && (import.meta.url === pathToFileURL(resolve(invoked)).href ||
+    (existsSync(invoked) && import.meta.url === pathToFileURL(realpathSync(invoked)).href))) {
   const args = parseArgs(process.argv.slice(2))
   if (!args) process.exit(1)
 

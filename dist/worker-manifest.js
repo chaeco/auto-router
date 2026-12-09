@@ -21,15 +21,15 @@ function isRouteConfig(obj) {
 }
 
 /** Ordering and identity for resolved paths. Never rewrite the path passed to a handler. */
-function routeDedupeKey(method, path) {
-    // Keep literals (including case and any suffix after a parameter name) intact.
-    return `${method.toUpperCase()} ${path.replace(/(^|\/):[A-Za-z0-9_]+/g, '$1:')}`;
-}
 function compareStrings(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 function pathSegments(path) {
     return path.split('/').filter(Boolean);
+}
+/** Worker treats every colon-leading segment as one parameter and skips empty segments. */
+function workerRouteKey(method, segments) {
+    return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : s).join('/');
 }
 function compareSegments(a, b) {
     let literalOrder = 0;
@@ -71,15 +71,20 @@ function matchRoute(patternSegments, requestSegments) {
 }
 function createWorkerRouter(options) {
     const { routes, notFound, onError } = options;
-    const seen = new Set();
+    const seen = new Map();
     // Keep the first declaration for each shape without mutating the caller's list.
-    const resolved = routes.filter(route => {
-        const key = routeDedupeKey(route.method, route.pattern);
-        if (seen.has(key))
-            return false;
-        seen.add(key);
-        return true;
-    }).map(route => {
+    const resolved = routes.flatMap(route => {
+        const segments = pathSegments(route.pattern);
+        const key = workerRouteKey(route.method, segments);
+        const kept = seen.get(key);
+        if (kept) {
+            if (options.onDuplicate)
+                options.onDuplicate(kept, route);
+            else
+                console.warn(`Duplicate route skipped: ${key} (kept ${kept.pattern}, skipped ${route.pattern})`);
+            return [];
+        }
+        seen.set(key, route);
         let handler = route.handler;
         let middlewares = route.middlewares;
         if (isRouteConfig(handler)) {
@@ -87,7 +92,7 @@ function createWorkerRouter(options) {
             middlewares = (handler.middlewares ?? []).concat(route.middlewares ?? []);
             handler = handler.handler;
         }
-        return { segments: pathSegments(route.pattern), method: route.method.toUpperCase(), handler, middlewares };
+        return [{ segments, method: route.method.toUpperCase(), handler, middlewares }];
     }).sort((a, b) => compareSegments(a.segments, b.segments));
     return {
         async fetch(req, env, ctx) {
@@ -137,7 +142,17 @@ function createWorkerRouter(options) {
                         return matched.handler(routeCtx);
                     }
                     const middleware = middlewares[i];
-                    return middleware(routeCtx, () => dispatch(i + 1));
+                    let called = false;
+                    let downstream;
+                    const value = await middleware(routeCtx, async () => {
+                        if (called)
+                            throw new Error('next() called multiple times');
+                        called = true;
+                        downstream = await dispatch(i + 1);
+                        return downstream;
+                    });
+                    // Await-only middleware forwards its child's value; explicit null chooses ctx.res.
+                    return value === undefined ? downstream : value;
                 };
                 result = await dispatch(0);
                 if (result instanceof Response)

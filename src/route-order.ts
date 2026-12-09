@@ -12,6 +12,11 @@ export function pathSegments(path: string): string[] {
   return path.split('/').filter(Boolean)
 }
 
+/** Worker treats every colon-leading segment as one parameter and skips empty segments. */
+export function workerRouteKey(method: string, segments: string[]): string {
+  return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : s).join('/')
+}
+
 export function compareSegments(a: string[], b: string[]): number {
   let literalOrder = 0
   for (let i = 0; i < Math.min(a.length, b.length); i++) {

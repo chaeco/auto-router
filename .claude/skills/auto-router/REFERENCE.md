@@ -42,7 +42,7 @@ fullPath  = basePath ? basePath + '/' + routeName : '/' + routeName
 
 A hyphen `-` is only converted to `/` when it is adjacent to a dynamic parameter. Hyphens within purely static text (e.g. `user-info`, `my-api-v2`) are preserved as-is. There is no escape mechanism needed.
 
-**Parameter names keep their original casing** — `[userId]` registers as `:userId`, and `ctx.params` keys match how the route was written. For a given HTTP method, duplicate detection ignores parameter names: `[id]`, `[UserID]` and `[user_id]` in the same position have the same route shape. Only the winning handler’s parameter spelling is used.
+**Parameter names keep their original casing** — `[userId]` registers as `:userId`, and the host's params keys match how the route was written. For a given HTTP method, duplicate detection ignores parameter names: `[id]`, `[UserID]` and `[user_id]` in the same position have the same route shape. Only the winning handler’s parameter spelling is used.
 
 ## Validation rules
 
@@ -155,17 +155,13 @@ Prefix normalization: trailing slash removed unless bare `"/"`.
 ## Route registration lifecycle
 
 ```
-1. Initialize app.$routes (if not exists)
-2. Initialize app.$registeredRoutes (if not exists)
-3. Scan directory → validate files → dynamic import
-4. Per file:
-   a. Validate export
-   b. Resolve auth
-   c. Register: app[method](path, handler)
-   d. Record in app.$routes
-5. Wait for all imports (Promise.all)
-6. Post-load warnings (conflicts, unused patterns)
-7. Print summary
+1. Initialize per-app registry and duplicate keys.
+2. Discover candidates across this call's configurations; skip ignored entries before validation.
+3. Sort by segment specificity, import independent shapes concurrently.
+4. For each candidate in order: validate export, resolve auth classification, register
+   app[method](path, ...middlewares, handler). Commit registry and key only on success.
+5. Report duplicate skips, host rejections, unused patterns and summary.
+   A later install never re-sorts routes already on the host.
 ```
 
 ## API documentation generation
@@ -176,10 +172,10 @@ Prefix normalization: trailing slash removed unless bare `"/"`.
 
 ```typescript
 interface RouteInfo {
-  method: string          // 'get', 'post', 'put', 'delete', 'patch'
+  method: string          // uppercase, e.g. 'GET'
   path: string            // '/api/users/:id'
   requiresAuth?: boolean
-  meta?: RouteMeta        // { description?, tags?, [key: string]: any }
+  meta?: RouteMeta        // authored fields only; missing does not determine auth
 }
 ```
 
@@ -229,7 +225,7 @@ export default createHandler(
 
 ```typescript
 // From '@chaeco/auto-router'
-createHandler<TCtx, TRes>(handler, meta?, middlewares?): RouteConfig
+createHandler<TCtx, TRes, TMeta>(handler, meta?, middlewares?): RouteConfig<TCtx, TRes, TMeta>
 isRouteConfig(obj): obj is RouteConfig
 
 type IgnoreTarget = 'file' | 'dir' | 'both'                     // for `ignore` entry `type`
@@ -238,12 +234,12 @@ type IgnorePattern = string | RegExp | IgnorePatternEntry        // for the `ign
 
 type RouteHandler<TCtx, TRes>  // conditional: single-ctx vs dual-param
 type RouteMiddleware<TCtx>  // (ctx, next) => Promise<any> | any — Koa/Hoa-style
-type RouteMeta { requiresAuth?, description?, [key: string]: any }
-type RouteConfig<TCtx, TRes> { handler, meta?, middlewares? }
-type RouteInfo { method, path, requiresAuth?, meta? }
-type AppRoutesRegistry { publicRoutes, protectedRoutes, all }
+type RouteMeta { requiresAuth?, description?, [key: string]: unknown }
+type RouteConfig<TCtx, TRes, TMeta> { handler, meta?, middlewares? }
+type RouteInfo<TMeta> { method, path, requiresAuth?, meta? }
+type AppRoutesRegistry<TMeta> { publicRoutes, protectedRoutes, all }
 
-type StaticRoute { method, path, handler, middlewares? }
+type StaticRoute { method, path, handler }
 type StaticAutoRouterOptions { routes, ...auth options }
 
 // From '@chaeco/auto-router/worker-manifest'

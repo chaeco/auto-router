@@ -2,11 +2,8 @@ import typescript from '@rollup/plugin-typescript'
 import { nodeResolve } from '@rollup/plugin-node-resolve'
 import commonjs from '@rollup/plugin-commonjs'
 import dts from 'rollup-plugin-dts'
-import { readFileSync } from 'node:fs'
 
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'))
-
-// Node built-ins stay external; worker-manifest is a type-only subpath.
+// Node built-ins stay external. The Worker runtime bundle itself needs none.
 const external = [/^node:/, 'fs', 'path', 'url', 'os', 'child_process', /^@chaeco\/auto-router/]
 
 const config = [
@@ -25,7 +22,7 @@ const config = [
     ],
     external,
   },
-  // worker-manifest subpath — dist/worker-manifest.js (type-only, tiny)
+  // worker-manifest subpath — dist/worker-manifest.js (Fetch runtime)
   {
     input: 'src/worker-manifest.ts',
     output: {
@@ -45,6 +42,7 @@ const config = [
     input: 'src/build-worker-manifest.ts',
     output: {
       file: 'dist/build-worker-manifest.js',
+      banner: '#!/usr/bin/env node',
       format: 'es',
       sourcemap: true,
     },

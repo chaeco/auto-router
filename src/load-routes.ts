@@ -50,7 +50,7 @@ function importController(filePath: string) {
   return import(pathToFileURL(filePath).href)
 }
 
-export async function loadRoutes(app: AppLike, configs: LoadRoutesOptions[]) {
+export async function loadRoutes(app: AppLike<object>, configs: LoadRoutesOptions[]) {
   type Registration = ReturnType<typeof createRegistration>
   const registrations: Registration[] = []
   const candidates: Array<DiscoveredRoute & { registration: Registration; strict: boolean }> = []

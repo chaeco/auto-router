@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Worker middleware can call `next()` only once. Await-only middleware preserves downstream responses; explicit returns override them. Worker matching and deduplication both ignore empty path segments and keep the first declaration's parameter names.
+- Hand-written Worker duplicates warn at construction (`onDuplicate` can collect or reject); the manifest CLI supports `--fail-on-duplicate` for CI. Host registration rejections are reported separately from invalid exports.
+- App-defined metadata types are preserved by `createHandler` and registry reads, including the legacy two-type-argument form. Auth defaults, overrides and grouping are unchanged; metadata is not access enforcement.
+- Documented per-install ordering, tested Hoa/Express capabilities and migration examples. Added startup/dispatch baselines, installed-package type/CLI/Fetch/source-map checks and a Windows CI consumer. Tag releases verify and publish the same tarball.
+
 ## [0.2.2] - 2026-08-19
 
 ### Changed

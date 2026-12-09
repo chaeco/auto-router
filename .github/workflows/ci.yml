@@ -5,41 +5,74 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  pack:
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        node-version: [18.x, 20.x]
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
-          cache: "npm"
+          node-version: 20.x
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Pack once (prepack builds the distribution)
+        run: |
+          mkdir packed
+          npm pack --pack-destination packed
+          (cd packed && sha256sum *.tgz > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: packed/
+          if-no-files-found: error
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Run tests with coverage
-        run: npm run test:coverage
-        env:
-          NODE_OPTIONS: --experimental-vm-modules
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v3
+  verify:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 18.x }
+          - { os: ubuntu-latest, node: 20.x }
+          - { os: windows-latest, node: 20.x }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Dev/build tools use Node 20; the package and suites are exercised on the matrix runtime.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: packed
+      - name: Verify installed artifact and use its dist for CLI tests
+        shell: bash
+        run: |
+          (cd packed && sha256sum -c SHA256SUMS)
+          packages=(packed/*.tgz)
+          test "${#packages[@]}" -eq 1
+          npm run test:package -- "${packages[0]}"
+          tar -xzf "${packages[0]}" --strip-components=1 package/dist
+      - run: npm run test:coverage -- --runInBand
+      - name: Upload coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '20.x'
+        uses: codecov/codecov-action@v4
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          file: ./coverage/lcov.info
-          flags: unittests
-          name: codecov-umbrella
+          files: ./coverage/lcov.info
           fail_ci_if_error: false

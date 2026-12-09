@@ -1,6 +1,6 @@
 // GET /api/:userId/:postId — multi-param: two consecutive params
 export default async (ctx: any) => {
-  const { userId, postId } = ctx.params
+  const { userId, postId } = ctx.req.params
   ctx.res.body = {
     userId,
     postId,

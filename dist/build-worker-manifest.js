@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-import { realpathSync, readdirSync, statSync, mkdirSync, writeFileSync } from 'fs';
+import { realpathSync, readdirSync, statSync, existsSync, mkdirSync, writeFileSync } from 'fs';
 import { resolve, join, dirname, relative, sep } from 'path';
 import { pathToFileURL } from 'url';
 
 /** Ordering and identity for resolved paths. Never rewrite the path passed to a handler. */
-function routeDedupeKey(method, path) {
-    // Keep literals (including case and any suffix after a parameter name) intact.
-    return `${method.toUpperCase()} ${path.replace(/(^|\/):[A-Za-z0-9_]+/g, '$1:')}`;
-}
 function compareStrings(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 function pathSegments(path) {
     return path.split('/').filter(Boolean);
+}
+/** Worker treats every colon-leading segment as one parameter and skips empty segments. */
+function workerRouteKey(method, segments) {
+    return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : s).join('/');
 }
 function compareSegments(a, b) {
     let literalOrder = 0;
@@ -385,6 +385,8 @@ function literal(value) {
 function regenerateHint(options) {
     const { controllersDir, outputFile, prefix, ext } = options;
     const args = [controllersDir, outputFile, '--prefix', prefix];
+    if (options.failOnDuplicate)
+        args.push('--fail-on-duplicate');
     if (ext !== 'ts')
         args.push('--ext', ext);
     for (const entry of options.ignore ?? []) {
@@ -406,23 +408,30 @@ function generateManifest(options) {
     const normalizedPrefix = prefix.length > 1 && prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
     let routes;
     try {
-        routes = discoverRoutes(controllersDir, { prefix: normalizedPrefix, ext, ignore });
+        routes = discoverRoutes(controllersDir, {
+            prefix: normalizedPrefix, ext, ignore,
+            log: (level, message) => console[level === 'info' ? 'log' : level](message),
+        });
     }
     catch (err) {
         throw new Error(`Failed to scan directory: ${err instanceof Error ? err.message : String(err)}`);
     }
     const outputDir = dirname(resolve(outputFile));
-    const seen = new Set();
+    const seen = new Map();
     const aliases = new Set();
     const imports = [];
     const entries = [];
     for (const route of routes.sort(compareRouteOrder)) {
-        const key = routeDedupeKey(route.method, route.path);
-        if (seen.has(key)) {
-            console.warn(`⚠️  Duplicate route skipped: ${key}`);
+        const key = workerRouteKey(route.method, pathSegments(route.path));
+        const kept = seen.get(key);
+        if (kept) {
+            const detail = `${key} (first ${kept.filePath}, duplicate ${route.filePath})`;
+            if (options.failOnDuplicate)
+                throw new Error(`Duplicate route: ${detail}`);
+            console.warn(`⚠️  Duplicate route skipped: ${detail}`);
             continue;
         }
-        seen.add(key);
+        seen.set(key, route);
         const alias = allocateAlias(relative(controllersDir, route.filePath), aliases);
         const fromOutput = relative(outputDir, route.filePath).replace(/\.(ts|js)$/, '').split(sep).join('/');
         const target = fromOutput.startsWith('../') ? fromOutput : './' + fromOutput;
@@ -445,6 +454,7 @@ function parseArgs(argv) {
     const positional = [];
     let prefix = '/api';
     let ext = 'ts';
+    let failOnDuplicate = false;
     const ignore = [];
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
@@ -453,6 +463,9 @@ function parseArgs(argv) {
         }
         else if (arg === '--ext') {
             ext = argv[++i] || 'ts';
+        }
+        else if (arg === '--fail-on-duplicate') {
+            failOnDuplicate = true;
         }
         else if (arg === '--ignore') {
             const pattern = argv[++i];
@@ -467,7 +480,7 @@ function parseArgs(argv) {
         }
     }
     if (positional.length < 2) {
-        console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]...');
+        console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]');
         return null;
     }
     return {
@@ -476,10 +489,13 @@ function parseArgs(argv) {
         prefix,
         ext,
         ignore,
+        failOnDuplicate,
     };
 }
-// CLI entry point
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// On POSIX the installed npm bin is a symlink, unlike a direct node dist/... invocation.
+const invoked = process.argv[1];
+if (invoked && (import.meta.url === pathToFileURL(resolve(invoked)).href ||
+    (existsSync(invoked) && import.meta.url === pathToFileURL(realpathSync(invoked)).href))) {
     const args = parseArgs(process.argv.slice(2));
     if (!args)
         process.exit(1);

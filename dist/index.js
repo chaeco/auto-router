@@ -563,17 +563,24 @@ function createRegistration(app, options) {
         });
         // The framework is the commit boundary. Don't reserve the key or report an
         // auth match, a route or a success line if it rejects this candidate.
-        const result = app[method.toLowerCase()](path, ...(middlewares ?? []), handler);
-        // Some frameworks return the (thenable) app itself, not a registration promise.
-        if (result !== app && typeof result?.then === 'function') {
-            const accepted = Promise.resolve(result);
-            pending.set(key, accepted);
-            try {
-                await accepted;
+        try {
+            const result = app[method.toLowerCase()](path, ...(middlewares ?? []), handler);
+            // Some frameworks return the (thenable) app itself, not a registration promise.
+            if (result !== app && typeof result?.then === 'function') {
+                const accepted = Promise.resolve(result);
+                pending.set(key, accepted);
+                try {
+                    await accepted;
+                }
+                finally {
+                    pending.delete(key);
+                }
             }
-            finally {
-                pending.delete(key);
-            }
+        }
+        catch (err) {
+            const source = route.filePath ? ` (${route.filePath})` : '';
+            log('error', `❌ Framework rejected ${method.toUpperCase()} ${path}${source}: ${err instanceof Error ? err.message : String(err)}`);
+            return;
         }
         keys.add(key);
         const entry = { method: method.toUpperCase(), path };

@@ -1,5 +1,5 @@
 import { isRouteConfig, type RouteMiddleware } from './handler'
-import { compareSegments, pathSegments, routeDedupeKey } from './route-order'
+import { compareSegments, pathSegments, workerRouteKey } from './route-order'
 
 // ExecutionContext type for Cloudflare Workers — users should install @cloudflare/workers-types
 // If not available, falls back to unknown
@@ -30,6 +30,8 @@ export interface WorkerManifestRoute<TEnv = unknown, TCtx = ExecutionContext> {
 
 export interface WorkerRouterOptions<TEnv = unknown, TCtx = ExecutionContext> {
   routes: WorkerManifestRoute<TEnv, TCtx>[]
+  /** Called once per skipped declaration at construction. Throw to reject duplicate manifests. */
+  onDuplicate?: (kept: WorkerManifestRoute<TEnv, TCtx>, skipped: WorkerManifestRoute<TEnv, TCtx>) => void
   notFound?: (req: Request, env: TEnv, ctx: TCtx) => Response | Promise<Response>
   onError?: (err: unknown, req: Request, env: TEnv, ctx: TCtx) => Response | Promise<Response>
 }
@@ -63,14 +65,18 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
 ): { fetch: (req: Request, env: TEnv, ctx: TCtx) => Promise<Response> } {
   const { routes, notFound, onError } = options
 
-  const seen = new Set<string>()
+  const seen = new Map<string, WorkerManifestRoute<TEnv, TCtx>>()
   // Keep the first declaration for each shape without mutating the caller's list.
-  const resolved = routes.filter(route => {
-    const key = routeDedupeKey(route.method, route.pattern)
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  }).map(route => {
+  const resolved = routes.flatMap(route => {
+    const segments = pathSegments(route.pattern)
+    const key = workerRouteKey(route.method, segments)
+    const kept = seen.get(key)
+    if (kept) {
+      if (options.onDuplicate) options.onDuplicate(kept, route)
+      else console.warn(`Duplicate route skipped: ${key} (kept ${kept.pattern}, skipped ${route.pattern})`)
+      return []
+    }
+    seen.set(key, route)
     let handler = route.handler
     let middlewares = route.middlewares
     if (isRouteConfig(handler)) {
@@ -78,7 +84,7 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
       middlewares = (handler.middlewares ?? []).concat(route.middlewares ?? [])
       handler = handler.handler
     }
-    return { segments: pathSegments(route.pattern), method: route.method.toUpperCase(), handler, middlewares }
+    return [{ segments, method: route.method.toUpperCase(), handler, middlewares }]
   }).sort((a, b) => compareSegments(a.segments, b.segments))
 
   return {
@@ -133,7 +139,16 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
             return (matched.handler as (ctx: WorkerRouteContext<TEnv, TCtx>) => unknown)(routeCtx)
           }
           const middleware = middlewares[i]
-          return middleware(routeCtx, () => dispatch(i + 1))
+          let called = false
+          let downstream: unknown
+          const value = await middleware(routeCtx, async () => {
+            if (called) throw new Error('next() called multiple times')
+            called = true
+            downstream = await dispatch(i + 1)
+            return downstream
+          })
+          // Await-only middleware forwards its child's value; explicit null chooses ctx.res.
+          return value === undefined ? downstream : value
         }
         result = await dispatch(0)
 

@@ -1,4 +1,4 @@
-import { createHandler } from '../../../src'
+import { createHandler } from '@chaeco/auto-router'
 
 /**
  * POST /api/users/:userId/posts — create a post under a user
@@ -8,7 +8,7 @@ import { createHandler } from '../../../src'
  */
 export default createHandler(
   async (ctx: any) => {
-    const { userId } = ctx.params
+    const { userId } = ctx.req.params
     const body = ctx.req?.body ?? {}
 
     // 1. Validate userId param

@@ -33,7 +33,7 @@ export interface StaticAutoRouterOptions {
 export function staticAutoRouter(options: StaticAutoRouterOptions) {
   const { routes, defaultRequiresAuth = false, logging = true } = options
 
-  return async function (app: AppLike) {
+  return async function (app: AppLike<object>) {
     if (!app) {
       throw new Error('Static auto-router plugin requires an application instance')
     }

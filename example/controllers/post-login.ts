@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { createHandler } from '../src'
+import { createHandler } from '@chaeco/auto-router'
 
 /**
  * POST /api/login

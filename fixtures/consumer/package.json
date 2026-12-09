@@ -1,0 +1,8 @@
+{
+  "name": "auto-router-consumer-check",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "manifest": "auto-router-build-manifest \"controllers O'Brien\" generated/routes.ts --prefix /sample --fail-on-duplicate"
+  }
+}

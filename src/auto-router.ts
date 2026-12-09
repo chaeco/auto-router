@@ -58,7 +58,7 @@ export interface AutoRouterOptions {
  */
 export function autoRouter(
   options: AutoRouterOptions | AutoRouterOptions[] = {}
-): (app: AppLike) => Promise<void> {
+): (app: AppLike<object>) => Promise<void> {
   const optionsArray = Array.isArray(options) ? options : [options]
 
   const expandedOptionsArray: LoadRoutesOptions[] = []
@@ -86,7 +86,7 @@ export function autoRouter(
     }
   }
 
-  return async function (app: AppLike) {
+  return async function (app: AppLike<object>) {
     if (!app) {
       throw new Error('Auto-router plugin requires an application instance')
     }

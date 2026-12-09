@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "target": "ES2022",
+    "types": [],
+    "lib": ["ES2022", "DOM"],
+    "rootDir": ".",
+    "outDir": "build",
+    "noEmitOnError": true
+  },
+  "include": ["*.ts", "controllers*/**/*.ts", "generated/*.ts"]
+}

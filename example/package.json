@@ -7,14 +7,17 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/app.js",
-    "dev": "tsx app.ts"
+    "dev": "tsx app.ts",
+    "manifest": "auto-router-build-manifest ./worker-controllers ./worker-routes.ts --prefix /sample --fail-on-duplicate"
   },
   "keywords": [],
   "author": "Mflix Team",
   "license": "MIT",
   "dependencies": {
-    "hoa": "^0.3.0",
-    "auto-router": "file:.."
+    "@chaeco/auto-router": "file:..",
+    "@hoajs/router": "0.3.1",
+    "hoa": "0.4.1",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

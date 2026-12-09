@@ -98,6 +98,9 @@ describe('route discovery, precedence and registration', () => {
       }))
       await staticAutoRouter({ routes, ...options })(app)
     }
+    for (const [param, reason] of [['d', 'sync registration failure'], ['e', 'async registration failure']]) {
+      expect(logs).toHaveBeenCalledWith('error', expect.stringMatching(new RegExp('Framework rejected GET /api/:' + param + '.*' + reason)))
+    }
     expect(attempts).toEqual([['/api/:d', 0, 0], ['/api/:e', 0, 0], ['/api/:winner', 0, 0]])
     const entry = { method: 'GET', path: '/api/:winner' }
     expect(app.$routes).toEqual({ all: [{ ...entry, requiresAuth: false }], publicRoutes: [entry], protectedRoutes: [] })

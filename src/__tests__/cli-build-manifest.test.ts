@@ -50,6 +50,18 @@ describe('auto-router-build-manifest CLI', () => {
     expect(generatedContent).toContain('{ pattern: "/api/users", method: "GET"')
   })
 
+  it('can fail CI on duplicate shapes without overwriting the last good manifest', () => {
+    const output = join(testDir, 'routes.ts')
+    writeFileSync(output, '// previous manifest')
+    const files = ['get-[id].ts', 'get-[userId].ts']
+    for (const file of files) writeFileSync(join(testDir, file), 'export default () => 1')
+    const result = spawnSync(process.execPath, [cliPath, testDir, output, '--ignore', '^routes', '--fail-on-duplicate'], { encoding: 'utf8' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Duplicate route: GET /api/:')
+    for (const file of files) expect(result.stderr).toContain(file)
+    expect(readFileSync(output, 'utf8')).toBe('// previous manifest')
+  })
+
   it('respects --prefix flag', () => {
     const controllersDir = join(testDir, 'controllers')
     const outputFile = join(testDir, 'routes.ts')

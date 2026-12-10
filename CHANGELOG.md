@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.3.0 — 2026-12-10
 
 - Worker middleware can call `next()` only once. Await-only middleware preserves downstream responses; explicit returns override them. Worker matching and deduplication both ignore empty path segments and keep the first declaration's parameter names.
 - Hand-written Worker duplicates warn at construction (`onDuplicate` can collect or reject); the manifest CLI supports `--fail-on-duplicate` for CI. Host registration rejections are reported separately from invalid exports.

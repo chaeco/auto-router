@@ -47,7 +47,19 @@ describe('auto-router-build-manifest CLI', () => {
 
     const generatedContent = readFileSync(outputFile, 'utf-8')
     expect(generatedContent).toContain('import type { WorkerManifestRoute }')
-    expect(generatedContent).toContain("{ pattern: '/api/users', method: 'GET'")
+    expect(generatedContent).toContain('{ pattern: "/api/users", method: "GET"')
+  })
+
+  it('can fail CI on duplicate shapes without overwriting the last good manifest', () => {
+    const output = join(testDir, 'routes.ts')
+    writeFileSync(output, '// previous manifest')
+    const files = ['get-[id].ts', 'get-[userId].ts']
+    for (const file of files) writeFileSync(join(testDir, file), 'export default () => 1')
+    const result = spawnSync(process.execPath, [cliPath, testDir, output, '--ignore', '^routes', '--fail-on-duplicate'], { encoding: 'utf8' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Duplicate route: GET /api/:')
+    for (const file of files) expect(result.stderr).toContain(file)
+    expect(readFileSync(output, 'utf8')).toBe('// previous manifest')
   })
 
   it('respects --prefix flag', () => {
@@ -62,7 +74,7 @@ describe('auto-router-build-manifest CLI', () => {
 
     expect(result.status).toBe(0)
     const generatedContent = readFileSync(outputFile, 'utf-8')
-    expect(generatedContent).toContain("{ pattern: '/v1/users', method: 'GET'")
+    expect(generatedContent).toContain('{ pattern: "/v1/users", method: "GET"')
     expect(generatedContent).not.toContain('/api/')
   })
 
@@ -95,7 +107,7 @@ describe('auto-router-build-manifest CLI', () => {
 
     expect(result.status).toBe(0)
     const generatedContent = readFileSync(outputFile, 'utf-8')
-    expect(generatedContent).toContain("{ pattern: '/api/users', method: 'GET'") // default prefix /api
+    expect(generatedContent).toContain('{ pattern: "/api/users", method: "GET"') // default prefix /api
     expect(generatedContent).toContain('handler_get_users') // default ext ts
   })
 
@@ -171,7 +183,7 @@ describe('auto-router-build-manifest CLI', () => {
     const generatedContent = readFileSync(outputFile, 'utf-8')
     expect(generatedContent).toContain('handler_get_users')
     expect(generatedContent).not.toContain('handler_secret')
-    expect(generatedContent).toContain("{ pattern: '/api/users'")
+    expect(generatedContent).toContain('{ pattern: "/api/users"')
     expect(generatedContent).toContain("--ignore '^__'")
   })
 })

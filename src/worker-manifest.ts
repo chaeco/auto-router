@@ -1,4 +1,5 @@
 import { isRouteConfig, type RouteMiddleware } from './handler'
+import { compareSegments, pathSegments, workerRouteKey } from './route-order'
 
 // ExecutionContext type for Cloudflare Workers — users should install @cloudflare/workers-types
 // If not available, falls back to unknown
@@ -29,22 +30,21 @@ export interface WorkerManifestRoute<TEnv = unknown, TCtx = ExecutionContext> {
 
 export interface WorkerRouterOptions<TEnv = unknown, TCtx = ExecutionContext> {
   routes: WorkerManifestRoute<TEnv, TCtx>[]
+  /** Called once per skipped declaration at construction. Throw to reject duplicate manifests. */
+  onDuplicate?: (kept: WorkerManifestRoute<TEnv, TCtx>, skipped: WorkerManifestRoute<TEnv, TCtx>) => void
   notFound?: (req: Request, env: TEnv, ctx: TCtx) => Response | Promise<Response>
   onError?: (err: unknown, req: Request, env: TEnv, ctx: TCtx) => Response | Promise<Response>
 }
 
 type MatchResult = { params: Record<string, string> } | null
 
-function matchRoute(pattern: string, pathname: string): MatchResult {
-  const patternSegments = pattern.split('/').filter(Boolean)
-  const pathSegments = pathname.split('/').filter(Boolean)
-
-  if (patternSegments.length !== pathSegments.length) return null
+function matchRoute(patternSegments: string[], requestSegments: string[]): MatchResult {
+  if (patternSegments.length !== requestSegments.length) return null
 
   const params: Record<string, string> = {}
   for (let i = 0; i < patternSegments.length; i++) {
     const patternSegment = patternSegments[i]
-    const valueSegment = pathSegments[i]
+    const valueSegment = requestSegments[i]
     if (patternSegment.startsWith(':')) {
       // decodeURIComponent can throw URIError on malformed sequences
       // Return null (no match) instead of crashing the entire request
@@ -65,8 +65,18 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
 ): { fetch: (req: Request, env: TEnv, ctx: TCtx) => Promise<Response> } {
   const { routes, notFound, onError } = options
 
-  // Unwrap createHandler results once at construction time
-  const resolved = routes.map(route => {
+  const seen = new Map<string, WorkerManifestRoute<TEnv, TCtx>>()
+  // Keep the first declaration for each shape without mutating the caller's list.
+  const resolved = routes.flatMap(route => {
+    const segments = pathSegments(route.pattern)
+    const key = workerRouteKey(route.method, segments)
+    const kept = seen.get(key)
+    if (kept) {
+      if (options.onDuplicate) options.onDuplicate(kept, route)
+      else console.warn(`Duplicate route skipped: ${key} (kept ${kept.pattern}, skipped ${route.pattern})`)
+      return []
+    }
+    seen.set(key, route)
     let handler = route.handler
     let middlewares = route.middlewares
     if (isRouteConfig(handler)) {
@@ -74,18 +84,20 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
       middlewares = (handler.middlewares ?? []).concat(route.middlewares ?? [])
       handler = handler.handler
     }
-    return { pattern: route.pattern, method: route.method.toUpperCase(), handler, middlewares }
-  })
+    return [{ segments, method: route.method.toUpperCase(), handler, middlewares }]
+  }).sort((a, b) => compareSegments(a.segments, b.segments))
 
   return {
     async fetch(req: Request, env: TEnv, ctx: TCtx): Promise<Response> {
       const url = new URL(req.url)
       const pathname = url.pathname
+      const segments = pathSegments(pathname)
+      const method = req.method.toUpperCase()
 
       let matched: { handler: unknown; middlewares?: RouteMiddleware<WorkerRouteContext<TEnv, TCtx>>[]; params: Record<string, string> } | null = null
       for (const route of resolved) {
-        if (route.method !== req.method.toUpperCase()) continue
-        const result = matchRoute(route.pattern, pathname)
+        if (route.method !== method) continue
+        const result = matchRoute(route.segments, segments)
         if (result) {
           matched = { handler: route.handler, middlewares: route.middlewares, params: result.params }
           break
@@ -127,7 +139,16 @@ export function createWorkerRouter<TEnv = unknown, TCtx = ExecutionContext>(
             return (matched.handler as (ctx: WorkerRouteContext<TEnv, TCtx>) => unknown)(routeCtx)
           }
           const middleware = middlewares[i]
-          return middleware(routeCtx, () => dispatch(i + 1))
+          let called = false
+          let downstream: unknown
+          const value = await middleware(routeCtx, async () => {
+            if (called) throw new Error('next() called multiple times')
+            called = true
+            downstream = await dispatch(i + 1)
+            return downstream
+          })
+          // Await-only middleware forwards its child's value; explicit null chooses ctx.res.
+          return value === undefined ? downstream : value
         }
         result = await dispatch(0)
 

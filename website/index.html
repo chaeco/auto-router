@@ -49,7 +49,7 @@
             <span class="line"><span class="word">即</span></span>
             <span class="line"><span class="word accent">路由</span></span>
           </h1>
-          <p class="hero__lead reveal">把控制器目录映射成 HTTP 路由——无需手动注册。支持 Hoa / Koa / Express / Fastify，内置权限元数据与 Cloudflare Workers 支持。</p>
+          <p class="hero__lead reveal">把控制器目录映射成 HTTP 路由——无需手动注册。验证了 Hoa 路由中间件、Express 普通处理器和 Worker Fetch；权限元数据不执行认证。</p>
           <div class="hero__actions reveal">
             <a class="btn btn--solid" href="#install">npm install @chaeco/auto-router</a>
             <a class="btn btn--ghost" href="#demo">看用法 ↓</a>
@@ -114,8 +114,8 @@
           <span class="fact__label">手动路由注册</span>
         </div>
         <div class="fact">
-          <span class="fact__value">6+</span>
-          <span class="fact__label">框架支持（Hoa/Koa/Express/…）</span>
+          <span class="fact__value">3</span>
+          <span class="fact__label">路由入口（动态 / 静态 / Worker）</span>
         </div>
         <div class="fact">
           <span class="fact__value fact__value--mono">[param]</span>
@@ -226,7 +226,7 @@ app.listen(<span class="tok-num">3000</span>);
       <div class="demo__panel" id="tab-handler" role="tabpanel" data-panel="handler">
         <pre class="demo__code"><code><span class="tok-var">import</span> { createHandler } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/auto-router'</span>;
 
-<span class="tok-comment">// 受保护路由</span>
+<span class="tok-comment">// 归入受保护组；应用中间件执行认证</span>
 <span class="tok-var">export default</span> createHandler(
   <span class="tok-var">async</span> (ctx) =&gt; {
     ctx.res.body = { userId: ctx.currentUser?.id };
@@ -311,7 +311,7 @@ app.listen(<span class="tok-num">3000</span>);
   <footer class="footer">
     <div class="footer__inner">
       <span class="brand"><span class="brand__mark" aria-hidden="true">→</span> auto-router</span>
-      <p>文件即路由 · 类型安全 · 权限内建</p>
+      <p>文件即路由 · 类型安全 · 权限元数据</p>
       <p class="footer__meta">MIT License · @chaeco/auto-router</p>
     </div>
   </footer>

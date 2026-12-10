@@ -1,22 +1,23 @@
 {
   "name": "@chaeco/auto-router",
   "version": "0.2.2",
-  "description": "File-based automatic router plugin for Node.js frameworks (Hoa, Express, Koa, Fastify, etc.)",
+  "description": "File-based Node.js route registration and a Fetch router for Workers",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     },
     "./worker-manifest": {
-      "import": "./dist/worker-manifest.js",
-      "types": "./dist/worker-manifest.d.ts"
+      "types": "./dist/worker-manifest.d.ts",
+      "import": "./dist/worker-manifest.js"
     }
   },
   "files": [
     "dist",
+    "docs/benchmarks.md",
     "!dist/__tests__",
     ".claude/skills/auto-router",
     ".codex/skills/auto-router",
@@ -30,13 +31,16 @@
     "auto-router-build-manifest": "dist/build-worker-manifest.js"
   },
   "scripts": {
-    "build": "rm -rf dist && rollup -c rollup.config.mjs && node scripts/restore-shebang.mjs",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rollup -c rollup.config.mjs && node scripts/restore-shebang.mjs",
     "build:docs": "node scripts/inject-version.js",
     "dev": "rollup -c rollup.config.mjs -w",
     "prepack": "npm run build && npm run build:docs",
     "version:bump": "node scripts/bump-version.js",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "test:coverage": "NODE_OPTIONS=--experimental-vm-modules jest --coverage"
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
+    "typecheck": "tsc --noEmit",
+    "test:package": "node scripts/check-package.mjs",
+    "bench": "node scripts/bench.mjs"
   },
   "keywords": [
     "hoa",
@@ -62,11 +66,15 @@
     "url": "https://github.com/chaeco/auto-router/issues"
   },
   "devDependencies": {
+    "@hoajs/router": "0.3.1",
     "@rollup/plugin-commonjs": "^29.0.3",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-typescript": "^12.3.0",
+    "@types/express": "5.0.6",
     "@types/jest": "^29.5.0",
     "@types/node": "^20.0.0",
+    "express": "5.2.1",
+    "hoa": "0.4.1",
     "jest": "^29.7.0",
     "rollup": "^4.62.4",
     "rollup-plugin-dts": "^6.5.1",

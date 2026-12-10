@@ -1,19 +1,9 @@
-#!/usr/bin/env node
-
-import { readdirSync, statSync, mkdirSync, writeFileSync } from 'fs'
-import { join, resolve, relative, dirname } from 'path'
-import { HTTP_METHODS } from './constants'
-import { validateFileName } from './validation'
-import { parseRouteName, parseDirectorySegment, normalizeParamNames } from './parse-route'
-import { compileIgnorePatterns, isIgnored, type CompiledIgnorePattern, type IgnorePattern } from './ignore'
-
-interface RouteEntry {
-  method: string
-  pattern: string
-  filePath: string
-  importPath: string
-  importId: string
-}
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'fs'
+import { dirname, relative, resolve, sep } from 'path'
+import { pathToFileURL } from 'url'
+import { discoverRoutes, type DiscoveredRoute } from './scan-controllers'
+import { compileIgnorePatterns, type IgnorePattern } from './ignore'
+import { compareRouteOrder, pathSegments, workerRouteKey } from './route-order'
 
 interface GenerateManifestOptions {
   controllersDir: string
@@ -22,173 +12,84 @@ interface GenerateManifestOptions {
   ext: string
   /** Regex patterns (string source or RegExp) matched against entry basenames to skip. */
   ignore?: IgnorePattern[]
+  failOnDuplicate?: boolean
 }
 
-function sanitizeIdentifier(path: string): string {
-  return (
-    'handler_' +
-    path
-      .replace(/\.(ts|js)$/, '')
-      .replace(/[^a-zA-Z0-9]+/g, '_')
-      .replace(/^_|_$/g, '')
-  )
+function allocateAlias(relativePath: string, used: Set<string>): string {
+  const base = 'handler_' + relativePath.replace(/\.(ts|js)$/, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')
+  let alias = base
+  for (let n = 2; used.has(alias); n++) alias = base + '_' + n
+  used.add(alias)
+  return alias
 }
 
-function scanDirectory(
-  dirPath: string,
-  basePath: string,
-  controllersRoot: string,
-  ext: string,
-  ignore: CompiledIgnorePattern[],
-  routes: RouteEntry[]
-): void {
-  const files = readdirSync(dirPath)
+function literal(value: string): string {
+  return JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+}
 
-  for (const file of files) {
-    const filePath = join(dirPath, file)
-    let fileStat: ReturnType<typeof statSync>
-    try {
-      fileStat = statSync(filePath)
-    } catch {
-      continue
-    }
-
-    // Skip ignored entries before validation — a matched folder is skipped
-    // whole (no recursion), a matched file silently. The entry's kind decides
-    // which patterns apply (file / dir / both).
-    if (isIgnored(file, fileStat.isDirectory(), ignore)) continue
-
-    if (fileStat.isDirectory()) {
-      let dirSegment: string
-      try {
-        dirSegment = parseDirectorySegment(file)
-      } catch {
-        continue
-      }
-      try {
-        scanDirectory(filePath, basePath ? `${basePath}/${dirSegment}` : `/${dirSegment}`, controllersRoot, ext, ignore, routes)
-      } catch {
-        // Skip unreadable subdirectories
-      }
-    } else if ((file.endsWith(`.${ext}`) && !file.endsWith('.d.ts')) || (ext === 'js' && file.endsWith('.js'))) {
-      const validation = validateFileName(file)
-      if (!validation.valid) continue
-
-      const method = validation.method!
-      const nameWithoutExt = file.replace(/\.(ts|js)$/, '')
-
-      let routeName = ''
-      if (nameWithoutExt !== method) {
-        routeName = nameWithoutExt.substring(method.length + 1)
-      }
-
-      routeName = parseRouteName(routeName)
-
-      let fullPath: string
-      if (routeName) {
-        fullPath = basePath ? `${basePath}/${routeName}` : `/${routeName}`
-      } else {
-        fullPath = basePath
-      }
-
-      fullPath = fullPath.replace(/\/+/g, '/')
-
-      const relativeFromRoot = relative(controllersRoot, filePath)
-      const importId = sanitizeIdentifier(relativeFromRoot)
-
-      routes.push({
-        method: method.toUpperCase(),
-        pattern: fullPath,
-        filePath,
-        importPath: relativeFromRoot.replace(/\.(ts|js)$/, ''),
-        importId,
-      })
+function regenerateHint(options: GenerateManifestOptions): string {
+  const { controllersDir, outputFile, prefix, ext } = options
+  const args = [controllersDir, outputFile, '--prefix', prefix]
+  if (options.failOnDuplicate) args.push('--fail-on-duplicate')
+  if (ext !== 'ts') args.push('--ext', ext)
+  for (const entry of options.ignore ?? []) {
+    if (typeof entry === 'string') args.push('--ignore', entry)
+    else if (!(entry instanceof RegExp) && typeof entry.pattern === 'string' && (entry.type ?? 'both') === 'both') {
+      args.push('--ignore', entry.pattern)
     }
   }
+  // A line terminator would end the generated // comment.
+  if (args.some(arg => /[\r\n\u2028\u2029]/.test(arg))) return '// Regenerate with the original arguments (contain line breaks).'
+  const quoted = args.map(arg => /^[\w./-]+$/.test(arg) ? arg : "'" + arg.replace(/'/g, "'\\''") + "'")
+  return '// Regenerate: npx auto-router-build-manifest ' + quoted.join(' ')
 }
 
 export function generateManifest(options: GenerateManifestOptions): string {
   const { controllersDir, outputFile, prefix, ext } = options
-
   const ignore = compileIgnorePatterns(options.ignore)
-  const routes: RouteEntry[] = []
-  const fullDir = resolve(controllersDir)
-
+  const normalizedPrefix = prefix.length > 1 && prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
+  let routes: DiscoveredRoute[]
   try {
-    scanDirectory(fullDir, '', fullDir, ext, ignore, routes)
-  } catch (err: unknown) {
+    routes = discoverRoutes(controllersDir, {
+      prefix: normalizedPrefix, ext, ignore,
+      log: (level, message) => console[level === 'info' ? 'log' : level](message),
+    })
+  } catch (err) {
     throw new Error(`Failed to scan directory: ${err instanceof Error ? err.message : String(err)}`)
   }
 
-  const normalizedPrefix = prefix.length > 1 && prefix.endsWith('/') ? prefix.slice(0, -1) : prefix
-  for (const route of routes) {
-    route.pattern = normalizedPrefix ? `${normalizedPrefix}${route.pattern}`.replace(/\/+/g, '/') : route.pattern
-  }
-
-  // Sort routes: specific paths before wildcards, then alphabetically
-  // This prevents '/api/:id' from hijacking '/api/users'
-  routes.sort((a, b) => {
-    const aHasParam = a.pattern.includes(':')
-    const bHasParam = b.pattern.includes(':')
-
-    if (aHasParam && !bHasParam) return 1
-    if (!aHasParam && bHasParam) return -1
-
-    return a.pattern.localeCompare(b.pattern) || a.method.localeCompare(b.method)
-  })
-
-  // Detect duplicates — param-name casing is folded for the key
-  const seen = new Set<string>()
-  const uniqueRoutes: RouteEntry[] = []
-  for (const route of routes) {
-    const key = `${route.method} ${normalizeParamNames(route.pattern)}`
-    if (seen.has(key)) {
-      console.warn(`⚠️  Duplicate route skipped: ${key}`)
+  const outputDir = dirname(resolve(outputFile))
+  const seen = new Map<string, DiscoveredRoute>()
+  const aliases = new Set<string>()
+  const imports: string[] = []
+  const entries: string[] = []
+  for (const route of routes.sort(compareRouteOrder)) {
+    const key = workerRouteKey(route.method, pathSegments(route.path))
+    const kept = seen.get(key)
+    if (kept) {
+      const detail = `${key} (first ${kept.filePath}, duplicate ${route.filePath})`
+      if (options.failOnDuplicate) throw new Error(`Duplicate route: ${detail}`)
+      console.warn(`⚠️  Duplicate route skipped: ${detail}`)
       continue
     }
-    seen.add(key)
-    uniqueRoutes.push(route)
+    seen.set(key, route)
+
+    const alias = allocateAlias(relative(controllersDir, route.filePath), aliases)
+    const fromOutput = relative(outputDir, route.filePath).replace(/\.(ts|js)$/, '').split(sep).join('/')
+    const target = fromOutput.startsWith('../') ? fromOutput : './' + fromOutput
+    imports.push(`import ${alias} from ${literal(target)}`)
+    entries.push(`  { pattern: ${literal(route.path)}, method: ${literal(route.method.toUpperCase())}, handler: ${alias} },`)
   }
-
-  const outputDir = dirname(resolve(outputFile))
-  const imports: string[] = []
-  for (const route of uniqueRoutes) {
-    const absoluteController = resolve(controllersDir, route.importPath)
-    const relativeImport = relative(outputDir, absoluteController).replace(/\\/g, '/')
-    // Prefix with './' only when the path is not already relative (../…). This
-    // keeps imports valid when the manifest lives in a sibling/parent directory.
-    const importTarget = relativeImport.startsWith('.') ? relativeImport : `./${relativeImport}`
-    const importLine = `import ${route.importId} from '${importTarget}'`
-    imports.push(importLine)
-  }
-
-  const routeEntries = uniqueRoutes
-    .map(r => `  { pattern: '${r.pattern}', method: '${r.method}', handler: ${r.importId} },`)
-    .join('\n')
-
-  const extFlag = ext !== 'ts' ? ` --ext ${ext}` : ''
-  // Only "both"-targeted string patterns round-trip through `--ignore` — a bare
-  // string is shorthand for both, while RegExp or file/dir-scoped entries carry
-  // info the flag cannot express, so they are omitted from the regenerate hint.
-  const ignoreFlags = (options.ignore ?? [])
-    .map(entry => {
-      if (typeof entry === 'string') return ` --ignore '${entry}'`
-      if (entry instanceof RegExp) return ''
-      if (typeof entry.pattern !== 'string' || (entry.type ?? 'both') !== 'both') return ''
-      return ` --ignore '${entry.pattern}'`
-    })
-    .join('')
-  const regenerateCmd = `npx auto-router-build-manifest ${controllersDir} ${outputFile} --prefix ${prefix}${extFlag}${ignoreFlags}`
 
   return `// AUTO-GENERATED by @chaeco/auto-router build-worker-manifest
 // Do not edit manually.
-// Regenerate: ${regenerateCmd}
+${regenerateHint(options)}
 
 import type { WorkerManifestRoute } from '@chaeco/auto-router/worker-manifest'
 ${imports.join('\n')}
 
 export const routes: WorkerManifestRoute[] = [
-${routeEntries}
+${entries.join('\n')}
 ]
 `
 }
@@ -199,18 +100,22 @@ function parseArgs(argv: string[]): {
   prefix: string
   ext: string
   ignore: string[]
+  failOnDuplicate: boolean
 } | null {
   const positional: string[] = []
   let prefix = '/api'
   let ext = 'ts'
+  let failOnDuplicate = false
   const ignore: string[] = []
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--prefix') {
-      prefix = argv[++i] || '/api'
+      prefix = argv[++i] ?? '/api'
     } else if (arg === '--ext') {
       ext = argv[++i] || 'ts'
+    } else if (arg === '--fail-on-duplicate') {
+      failOnDuplicate = true
     } else if (arg === '--ignore') {
       const pattern = argv[++i]
       if (pattern === undefined) {
@@ -224,7 +129,7 @@ function parseArgs(argv: string[]): {
   }
 
   if (positional.length < 2) {
-    console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]...')
+    console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]')
     return null
   }
 
@@ -234,11 +139,14 @@ function parseArgs(argv: string[]): {
     prefix,
     ext,
     ignore,
+    failOnDuplicate,
   }
 }
 
-// CLI entry point
-if (import.meta.url === `file://${process.argv[1]}`) {
+// On POSIX the installed npm bin is a symlink, unlike a direct node dist/... invocation.
+const invoked = process.argv[1]
+if (invoked && (import.meta.url === pathToFileURL(resolve(invoked)).href ||
+    (existsSync(invoked) && import.meta.url === pathToFileURL(realpathSync(invoked)).href))) {
   const args = parseArgs(process.argv.slice(2))
   if (!args) process.exit(1)
 

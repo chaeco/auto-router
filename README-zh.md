@@ -3,9 +3,9 @@
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-router.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-router)
 [![codecov](https://codecov.io/gh/chaeco/auto-router/branch/main/graph/badge.svg)](https://codecov.io/gh/chaeco/auto-router)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D16.0.0-brightgreen)](https://nodejs.org/)
+[![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
-基于文件系统的自动路由插件，适用于 Node.js 框架（Hoa、Koa、Fastify、Express 等）。文件即路由——无需手动注册。
+在 Node 宿主上按文件注册路由，或为 Fetch Worker 生成静态清单。三入口共享命名规则，不转换框架中间件。
 
 ## 特性
 
@@ -22,6 +22,22 @@
 - 🙈 通过 `ignore` 按名称正则跳过文件/文件夹 — 如 `^__` 忽略 `__` 开头的条目
 - 🌐 `staticAutoRouter` 支持无文件系统的运行时（边缘函数、打包应用）
 - ☁️ **Cloudflare Workers 支持** — 构建时清单生成 + 零依赖 `createWorkerRouter`
+
+## 三入口行为契约
+
+| 行为 | 动态 `autoRouter` | `staticAutoRouter` | `createWorkerRouter` |
+|---|---|---|---|
+| 安装 | 扫描文件、并发导入，再按序注册。一次调用中的配置数组和前缀属于**同一批**。 | 对传入的一组路由排序，再向宿主注册。 | 创建路由器时解析并排序一份清单。 |
+| 匹配 | 同批有交集的路径，在第一个不同的位置让静态段先于参数段注册。实际分派由宿主负责。 | 排序规则相同；两个 Node 入口都不会重排宿主已有路由。 | 同样的逐段优先级；静态文本区分大小写，方法名不区分。忽略空段，尾斜杠和连续斜杠在**匹配、去重**时等价。 |
+| 参数与重复项 | 保留参数名。方法与路径形状相同，保留同一 app 上首个注册成功者；通过 `onLog` 报告跳过项。 | 同左，独立安装也共享去重状态。斜杠和大小写匹配由宿主决定。 | 保留首个声明（在验证处理器之前）。构造时报告原路径和跳过路径；`onDuplicate(kept, skipped)` 可收集诊断或抛错。 |
+| 中间件与错误 | 将 `...middlewares, handler` 传给宿主。无效导出记录错误并跳过；缺少默认导出或值为 null/undefined 时兼容旧版静默跳过；被 ignore 的文件不执行。 | 同样调用宿主；无效处理器记录错误并跳过。两个 Node 入口遇到宿主拒绝注册都单独报错，不登记成功。 | 包装器中间件先于清单中间件。匹配到无效处理器/中间件或执行抛错走 `onError`（默认 500）；未命中走 `notFound`（默认 404）。 |
+| 元数据与认证 | 注册后在 `app.$routes.all[i].meta` 读作者声明；`requiresAuth` 是计算出的分类。 | 同左；注册不会验证凭据。 | 无路由表、认证分类和请求时的 `ctx.meta`。执行策略请用应用中间件，或在定义处理器时通过闭包传入。 |
+
+**按能力看框架兼容。** Node 20+ 上用真实 Hoa 0.4 + `@hoajs/router` 0.3 验证请求、嵌套 `(ctx, next)`、解码后的 `ctx.req.params` 与宿主错误传播。Express 5 实测的是普通 `(req, res)`、`req.params` 和原生错误处理。库不转换 Express 的 `(req, res, next)`、Koa 路由中间件或 Fastify hooks；Koa 需要路由器，其他宿主或适配器需满足实际调用签名。Worker 的参数在 `ctx.params`，测试使用标准 Fetch API，并非所有厂商线上环境。
+
+**注册边界：** 先 `await autoRouter(options)(app)` 或 `await staticAutoRouter(options)(app)`，再服务请求或读取路由表。独立安装保留宿主顺序：在按注册顺序分派的宿主，先装的 `/items/:id` 仍可能抢先匹配后装的 `/items/featured`。需要一起排序时应合并配置。
+
+**在 CI 检查重复：** `auto-router-build-manifest ... --fail-on-duplicate` 在写入前以非零状态退出，并指出两个源文件。不传该参数则警告并保留首个发现的候选项；CLI 检查命名和形状，不执行处理器以验证导出。
 
 ---
 
@@ -99,18 +115,13 @@ npx auto-router-init-skills
 ## 快速开始
 
 ```typescript
-import { autoRouter } from '@chaeco/auto-router'
+import { Hoa } from 'hoa'
+import { router } from '@hoajs/router'
+import { autoRouter, type AppLike } from '@chaeco/auto-router'
 
-const app = new YourFramework()
-
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    prefix: '/api',
-  })
-)
-
-app.listen(3000)
+const app = new Hoa().extend(router()) as Hoa & AppLike
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
+export default app
 ```
 
 给定以下文件结构：
@@ -156,7 +167,9 @@ controllers/
 
 ### 单参数
 
-用方括号 `[]` 包裹参数名，会被转换为 Express 风格的 `:param` 路径段。**参数名保留原始大小写**——`[userId]` 注册为 `:userId`，`ctx.params` 的键名与你书写一致；`[userId]` 与 `[UserID]` 视为同一条路由（去重大小写不敏感）。
+用方括号 `[]` 包裹参数名，会被转换为 Express 风格的 `:param` 路径段。**参数名保留原始大小写**：`[userId]` 注册为 `:userId`，可通过 `ctx.params.userId` 读取。
+
+同一次安装中，从左到右逐段比较，静态段优先于参数段。例如 `/users/settings` 同时匹配 `/users/:id` 和 `/:group/settings` 时，前者优先。控制器并发导入，导入完成的先后不影响注册顺序。
 
 | 文件名 | 注册为 |
 |--------|--------|
@@ -232,7 +245,7 @@ controllers/
 
 ### 参数名校验
 
-参数名（方括号内的内容）仅允许 **ASCII 字母、数字、下划线**（`[A-Za-z0-9_]`），并**保留原始大小写**——`[userId]` 注册为 `:userId`，`ctx.params.userId` 与你书写一致。去重**仅折叠大小写**：`get-[userId].ts` 与 `get-[UserID].ts` 视为同一条路由（二者匹配相同的 URL）；但 `user_id` 是**不同的参数名**——`get-[userId].ts` 与 `get-[user_id].ts` 注册为两条独立路由。以下写法会被**拒绝**并跳过该文件（同时打印错误日志），不会静默注册出坏路由：
+参数名仅允许 **ASCII 字母、数字、下划线**（`[A-Za-z0-9_]`）。去重依据是 HTTP 方法与路径形状，不是参数名：`get-[id].ts` 和 `get-[user_id].ts` 匹配相同的 URL，只保留首个成功注册的处理函数。`post-[id].ts` 的方法不同，可以并存。以下写法会被拒绝，跳过文件并打印错误日志：
 
 | 非法写法 | 原因 |
 |----------|------|
@@ -313,10 +326,7 @@ export default createHandler(
 )
 ```
 
-- 注册为 `app[method](path, ...middlewares, handler)` —— 与 Hoa、Koa、Express 的可变参数中间件签名一致。
-- 所有注册路径都生效：文件式 `autoRouter`、`staticAutoRouter`、`createWorkerRouter`。
-- 在 Workers 中，中间件以 Koa 风格链执行：每个中间件接收 `(ctx, next)`，最后的 `next` 调用 handler；短路中间件（不调用 `next()`，如 `zodValidator` 校验失败返回 400）会终止链路，不再执行 handler。
-- 中间件与框架无关 —— 在 Hoa 上挂 `@hoajs/zod`、在 Express 上挂 `express-validator`，或任何 `(ctx, next)` 中间件均可。
+Node 将原中间件传给宿主，不转换签名；Worker 运行自己的 `(ctx, next)` 链。只在上下文一致时复用同一个中间件。
 
 ### 严格模式
 
@@ -338,6 +348,27 @@ autoRouter({ dir: './controllers', strict: false })
 ---
 
 ## 权限与认证
+
+### 迁移应用元数据，不改变访问分类
+
+缺省或空 `meta` 表示**作者没有声明元数据**，不表示公开。最终分组看
+`route.requiresAuth`。只有显式的 `meta.requiresAuth` 才能覆盖 force 规则，其他字段不能。
+插件不验证 token，也不在请求上下文注入策略。访问控制由应用对已匹配路由执行，
+不要把实际请求 URL 与含参数占位符的注册路径直接比较。
+
+例如迁移时保留 `defaultRequiresAuth: true`、`forcePublic: ['/health', '/staff']`
+和 `forceProtected: ['/staff', '/signup']`：
+
+| 路由 | 旧声明 → 新声明 | 分组：迁移前 → 迁移后 |
+|---|---|---|
+| /health | 无 meta → 无 meta | 公开 → 公开（forcePublic） |
+| /staff | 无 meta → `{ audit: 'staff' }` | 受保护 → 受保护（两者均匹配，protected 胜出） |
+| /signup | `{ requiresAuth: false }` → `{ access: 'public', requiresAuth: false }` | 公开 → 公开（显式覆盖） |
+| /inherited | 无 meta → 无 meta | 受保护 → 受保护（默认值） |
+
+`access`、`audit` 是应用字段，不是内置策略。将来若移出认证分类，应将默认值、force 规则、
+显式覆盖和消费两个分组的代码一起迁移，并先比较迁移前后的实际分组。本版不移除这些能力。
+
 
 ### 配置模式
 
@@ -406,7 +437,7 @@ forceProtected: [
 ### 优先级链
 
 ```
-createHandler 显式 meta  >  forceProtected / forcePublic  >  defaultRequiresAuth
+显式 meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresAuth
 ```
 
 1. **显式 meta 最优先。** 如果路由使用 `createHandler(fn, { requiresAuth: true })`，任何 `forcePublic` 规则都无法覆盖它。
@@ -524,19 +555,7 @@ app.$routes.protectedRoutes // { method, path }[]  — 受保护路由
 
 `RouteInfo` 包含 `method`、`path`、`requiresAuth` 和 `meta`（若通过 `createHandler` 传入则为其 `RouteMeta`）。
 
-用于与认证中间件集成：
-
-```typescript
-app.use(async (ctx, next) => {
-  const isProtected = app.$routes.protectedRoutes.some(
-    r => r.method === ctx.method && r.path === ctx.path
-  )
-  if (isProtected) {
-    // 验证 JWT token、session 等
-  }
-  await next()
-})
-```
+注册表用于启动时读取分类。对参数化路由的认证应绑定到已匹配路由的中间件，而不是拿原始 URL 查表。
 
 ---
 
@@ -608,9 +627,11 @@ export default createHandler(
 
 ## 类型安全
 
+`createHandler<Ctx, Res, Meta>` 的第三个类型参数可选。不指定泛型时按作者的字段推断；需要限制策略取值时传入应用接口。`AppLike<Meta>`、`AppRoutesRegistry<Meta>` 和 `RouteInfo<Meta>` 在读取时保留这些类型，不要求应用接口声明字符串索引签名。
+
 `RouteHandler<TCtx, TRes>` 是条件泛型，适配不同框架：
 
-### 单 context 框架（Hoa、Koa、Fastify）
+### 单 context 处理器（例如 Hoa）
 
 ```typescript
 import { createHandler } from '@chaeco/auto-router'
@@ -1013,13 +1034,15 @@ interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
   env: TEnv                             // Worker 环境绑定（KV、D1、secrets）
   ctx: TCtx                             // ExecutionContext (waitUntil、passThroughOnException)
   params: Record<string, string>        // 路由参数（:id、:userId 等，保留原始大小写）
-  res: {                                // 响应构建器（仅当 handler 返回 undefined 时使用）
+  res: {                                // 响应构建器（最终结果为空时使用其正文）
     status: number
     headers: Record<string, string>
     body: string | ArrayBuffer | ReadableStream | null
   }
 }
 ```
+
+**中间件返回值：** 每层最多调用一次 `next()`，必须 `await` 或 `return`。第二次调用拒绝，不会再次执行下游。不调用会短路。仅 `await next()` 会透传下游结果；显式返回值优先（包括 `false` 或 `0`）。`Response` 原样返回，不合并 `ctx.res`；其他非空值使用最终的状态和响应头序列化为 JSON。显式返回 `null` 或整条链无返回值，则使用最终的 `ctx.res`（包括正文）。
 
 **响应处理：**
 
@@ -1059,6 +1082,8 @@ npx auto-router-build-manifest <controllersDir> <outputFile> [options]
 |------|--------|------|
 | `--prefix` | `/api` | 路由前缀 |
 | `--ext` | `ts` | 要扫描的文件扩展名（`ts` 或 `js`） |
+| `--ignore` | — | 可重复；按名称正则忽略文件或目录 |
+| `--fail-on-duplicate` | 关闭 | 发现同形路由时报错，不写文件 |
 
 **示例：**
 
@@ -1103,21 +1128,7 @@ export default requireAuth(async (ctx) => {
 
 #### 性能特征
 
-`createWorkerRouter` 使用**线性扫描 (O(n))** 匹配路由：
-
-- **对典型 Workers 应用足够快** — 大多数 Workers 有 10-50 个路由；线性扫描每个请求增加 < 100μs
-- **推荐上限：< 100 个路由** — 超过此数量，考虑拆分为多个 Workers 或使用基于 trie 的路由器
-- **无正则编译开销** — 路由通过字符串比较匹配，不预编译正则表达式
-
-简单实现优先考虑：
-- **零依赖** — 无需打包路由器库
-- **最小代码体积** — ~120 行，压缩后 < 1KB
-- **可调试性** — 逻辑直观，无隐藏复杂度
-
-对大多数 Workers 用例，这是正确的权衡。如果你有 100+ 路由且测量显示匹配是瓶颈，考虑：
-- 将相关路由分组到独立 Workers（如 `/api/v1/*` vs `/api/v2/*`）
-- 在调用 `createWorkerRouter` 前使用基于前缀的分发
-- 实现自定义基于 trie 的匹配器（超出本库范围）
+匹配按顺序线性扫描，构造清单与请求分派分开。见[可复现的实测基线](docs/benchmarks.md)：分别测 Node 扫描/注册与 Worker 首条、末条和未命中，不设通用路由数上限。
 
 #### 部署示例
 
@@ -1288,6 +1299,7 @@ interface StaticRoute {
 | 选项 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `routes` | `WorkerManifestRoute[]` | **必填** | 路由数组（来自生成的清单） |
+| `onDuplicate` | `(kept, skipped) => void` | 警告 | 构造时调用，可抛错以拒绝清单 |
 | `notFound` | `(req, env, ctx) => Response \| Promise<Response>` | `404 'Not Found'` | 自定义 404 处理器 |
 | `onError` | `(err, req, env, ctx) => Response \| Promise<Response>` | `500 'Internal Server Error'` | 自定义错误处理器 |
 
@@ -1298,6 +1310,7 @@ interface WorkerManifestRoute<TEnv = unknown, TCtx = ExecutionContext> {
   pattern: string   // Express 风格路径：'/api/users/:id'
   method: string    // 'GET'、'POST' 等
   handler: unknown  // 路由 handler 函数或 createHandler 结果
+  middlewares?: RouteMiddleware<WorkerRouteContext<TEnv, TCtx>>[]
 }
 ```
 
@@ -1320,7 +1333,7 @@ interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
 **清单生成 CLI：**
 
 ```bash
-npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts]
+npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]
 ```
 
 完整用法见 [Cloudflare Workers](#cloudflare-workers) 章节。
@@ -1328,11 +1341,11 @@ npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--
 ### `createHandler(handler, meta?, middlewares?)`
 
 ```typescript
-createHandler<TCtx = any, TRes = void>(
+createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
   handler: RouteHandler<TCtx, TRes>,
-  meta?: RouteMeta,
+  meta?: TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>,
   middlewares?: RouteMiddleware<TCtx>[]
-): RouteConfig<TCtx, TRes>
+): RouteConfig<TCtx, TRes, TMeta>
 ```
 
 为 handler 函数附加元数据。空对象 `{}` 的 meta 会被归一化为 `undefined`，空数组 `[]` 的 middlewares 会被归一化为 `undefined`。
@@ -1341,9 +1354,9 @@ createHandler<TCtx = any, TRes = void>(
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `requiresAuth` | `boolean` | 是否需要认证 |
+| `requiresAuth` | `boolean` | 兼容分类标记，不执行认证 |
 | `description` | `string` | 路由描述 |
-| `[key: string]` | `any` | 任意自定义元数据 |
+| `[key: string]` | `unknown` | 任意自定义元数据 |
 
 **`RouteMiddleware`：**
 

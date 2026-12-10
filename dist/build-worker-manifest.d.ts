@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Ignore-pattern helpers shared by the auto-router scanner and the
  * worker-manifest builder.
@@ -25,6 +24,7 @@ interface GenerateManifestOptions {
     ext: string;
     /** Regex patterns (string source or RegExp) matched against entry basenames to skip. */
     ignore?: IgnorePattern[];
+    failOnDuplicate?: boolean;
 }
 declare function generateManifest(options: GenerateManifestOptions): string;
 

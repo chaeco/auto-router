@@ -32,7 +32,7 @@ export default async (ctx) => {
 | `users/[userId]/posts/get.ts` | `GET /api/users/:userId/posts` |
 | `users/[userId]/posts/get-[id].ts` | `GET /api/users/:userId/posts/:id` |
 
-**Rule of thumb:** ≤3 path segments → flat file. >3 segments → nested directories. **Param names keep their casing** (`[userId]` → `:userId`, `ctx.params.userId`); duplicate detection is case-insensitive on param names. See [REFERENCE.md](REFERENCE.md) for the full conversion algorithm.
+**Rule of thumb:** ≤3 path segments → flat file. >3 segments → nested directories. **Param names keep their casing** (`[userId]` → `:userId`, `ctx.params.userId`); routes with the same method and path shape are duplicates, regardless of parameter names. See [REFERENCE.md](REFERENCE.md) for the full conversion algorithm.
 
 ### Exports — three forms
 
@@ -56,7 +56,7 @@ export default createHandler(
 ### Auth — three priority tiers
 
 ```
-createHandler explicit meta  >  forceProtected / forcePublic  >  defaultRequiresAuth
+explicit meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresAuth
 ```
 
 | Mode | Setting | Effect |
@@ -65,6 +65,14 @@ createHandler explicit meta  >  forceProtected / forcePublic  >  defaultRequires
 | Whitelist | `defaultRequiresAuth: true` | Protected by default, mark public routes |
 
 `forcePublic` / `forceProtected` are bulk pattern-based overrides. When a route matches both, `forceProtected` wins.
+
+### Runtime contract
+
+- Sort literals before parameters **within one install**, including merged configs. Separate installs do not move existing host routes. Await the plugin before serving.
+- Node records authored metadata in `app.$routes.all[].meta`; absent/empty meta is not “public”. The resolved `requiresAuth` classifies routes but never authenticates a request.
+- Worker has no request-time meta or Node auth groups. Use `ctx.params` on Worker, `ctx.req.params` on Hoa with its router and `req.params` on Express. Middleware signatures are not adapted.
+- Worker: await or return `next()` at most once. Await-only forwards the downstream value, an explicit return overrides it, and a nullish final result uses `ctx.res`. An explicit Response is returned intact.
+- Worker ignores empty path segments for matching and duplicate checks. `onDuplicate(kept, skipped)` reports hand-written collisions; the CLI's `--fail-on-duplicate` makes generated collisions fail CI.
 
 ## Workflows
 
@@ -104,6 +112,6 @@ app.extend(autoRouter({
 - ❌ NEVER use empty brackets `[]` — must be `[name]`
 - ❌ NEVER use named exports alongside `export default` — only default export allowed
 - ❌ NEVER flatten deep resource trees into long file names — use nested directories
-- ❌ NEVER put `-` literals in route paths via file naming — `-` is always a path separator
+- Static hyphens stay literal (`get-user-info.ts` → `/user-info`). Use directories for `/user/info`; hyphens next to parameters separate segments.
 
 See [REFERENCE.md](REFERENCE.md) for complete rules, [EXAMPLES.md](EXAMPLES.md) for scenario-driven examples.

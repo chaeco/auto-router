@@ -13,7 +13,8 @@
     "types": ["node"],
     "declaration": false,
     "declarationMap": false,
-    "sourceMap": false,
+    "sourceMap": true,
+    "inlineSources": true,
     "outDir": "dist",
     "rootDir": "src"
   },

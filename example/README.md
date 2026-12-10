@@ -1,6 +1,6 @@
 # Hoa Auto Router Example
 
-这是一个展示如何使用 `auto-router` 插件的示例项目。
+Node 示例使用 Hoa 0.4 + `@hoajs/router`（Node 20+）；Worker 示例使用独立的 Fetch 控制器。安装包的消费冒烟会编译并请求同一个 Worker 控制器。
 
 ## 项目结构
 
@@ -8,6 +8,7 @@
 example/
 ├── app.ts                   # 基本应用文件
 ├── multi-level-example.ts   # 多层级配置示例
+├── worker-controllers/      # Fetch 原生控制器，不依赖 Hoa 上下文
 ├── worker-routes.ts         # Cloudflare Workers 生成的清单文件（示例）
 ├── controllers/             # 控制器目录
 │   ├── get-users.ts         # GET /api/users
@@ -35,23 +36,16 @@ example/
 └── README.md
 ```
 
-## 安装依赖
+## 安装与运行
+
+从仓库根目录执行：
 
 ```bash
-cd example
-npm install
-```
-
-注意：这个示例使用了本地包 `auto-router`，需要在上级目录先构建包：
-
-```bash
-cd ..
+npm ci
 npm run build
 cd example
-npm install
+npm ci
 ```
-
-## 运行示例
 
 ### 基本示例
 
@@ -62,41 +56,18 @@ npm run dev
 # 或构建后运行
 npm run build
 npm start
+node check.mjs
 ```
 
 ### 多层级配置示例
 
-多层级配置示例展示了如何使用多个 `autoRouter` 实例，每个实例有不同的配置：
-
-```typescript
-// 管理端路由 - 默认公开
-app.extend(
-  autoRouter({
-    dir: './controllers/admin',
-    defaultRequiresAuth: false,
-    prefix: '/api/admin',
-  })
-)
-
-// 客户端路由 - 默认受保护
-app.extend(
-  autoRouter({
-    dir: './controllers/client',
-    defaultRequiresAuth: true,
-    prefix: '/api/client',
-  })
-)
-```
+一次 `autoRouter([admin, auth])` 会在同一批内一起排序，再安装 users 是另一批，不会重排已注册路由。先 `await` 注册完成，再读取路由表。
 
 查看 [multi-level-example.ts](./multi-level-example.ts) 获取完整示例。
 
 ## API 端点
 
-启动服务器后，你可以访问以下端点：
-
-- `GET /api/users` - 获取用户列表
-- `POST /api/login` - 用户登录（发送 JSON: `{"username": "admin", "password": "password"}`）
-- `GET /api/:id` - 获取特定用户详情
+`npm start` 加载编译后的应用，不监听端口。`node check.mjs` 检查必需路由，并通过 `app.fetch` 验收：匿名访问 `GET /api/users/42/settings` 返回 401，携带临时会话返回 200，正文含 `userId: "42"`；匿名访问 `GET /api/users` 返回 200。settings 的认证由示例中间件执行，不是路由分类自动提供的保护。
 
 ## 控制器文件命名规则
 
@@ -110,36 +81,11 @@ app.extend(
 
 ```typescript
 import { Hoa } from 'hoa'
-import { autoRouter } from 'auto-router'
+import { router } from '@hoajs/router'
+import { autoRouter, type AppLike } from '@chaeco/auto-router'
 
-const app = new Hoa()
-
-// 基本配置
-app.extend(
-  autoRouter({
-    dir: './controllers', // 控制器目录
-    prefix: '/api', // API 前缀
-    defaultRequiresAuth: false, // 默认权限要求
-  })
-)
-
-// 自定义日志输出
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    onLog: (level, message) => {
-      console.log(`[${level.toUpperCase()}] ${message}`)
-    }
-  })
-)
-
-// 禁用日志输出
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    logging: false
-  })
-)
+const app = new Hoa().extend(router()) as Hoa & AppLike
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 ```
 
 ## 特性演示
@@ -227,7 +173,7 @@ auto-router **不提供参数校验** — 所有路由参数都是字符串，�
 ```typescript
 // controllers/users/[userId]/posts/get-[id].ts
 export default createHandler(async (ctx: any) => {
-  const { userId, id } = ctx.params
+  const { userId, id } = ctx.req.params
 
   // 1. 检查参数存在
   if (!userId || !id) {
@@ -309,7 +255,7 @@ const ParamsSchema = z.object({
 })
 
 export default createHandler(async (ctx: any) => {
-  const paramsResult = ParamsSchema.safeParse(ctx.params)
+  const paramsResult = ParamsSchema.safeParse(ctx.req.params)
   if (!paramsResult.success) {
     ctx.res.status = 400
     ctx.res.body = { error: 'Invalid URL parameters', details: paramsResult.error.flatten() }
@@ -346,6 +292,4 @@ export default createHandler(
 )
 ```
 
-注册为 `app[method](path, ...middlewares, handler)`，与 Hoa / Koa / Express 的
-中间件签名一致。文件式 `autoRouter`、`staticAutoRouter`、`createWorkerRouter`
-三条路径均支持。
+Node 按 `app[method](path, ...middlewares, handler)` 透传；这里只验证了 Hoa 签名，不会将该验证器转换成 Express 中间件或 Worker 控制器。

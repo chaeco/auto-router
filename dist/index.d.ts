@@ -4,13 +4,13 @@
  * Supports both single-context and dual-parameter frameworks via two generic params.
  *
  * - Single-context (default, TRes = void): (ctx: TCtx) => any
- *  适用于：Hoa、Koa、Fastify 等单 context 框架
+ *   For single-context handlers (e.g. Hoa). Middleware compatibility is host-specific.
  * - Dual-parameter (TRes provided): (req: TCtx, res: TRes) => any
  *  适用于：Express 等 (req, res) 双参数框架
  *
  * @example Hoa / Koa style:    RouteHandler<HoaContext>
  * @example Express style:      RouteHandler<express.Request, express.Response>
- * @example Fastify style:      RouteHandler<FastifyRequest>
+ * @example Request/reply:      RouteHandler<FastifyRequest, FastifyReply>
  * @example Generic (any):      RouteHandler  (default TCtx = any, TRes = void)
  */
 type RouteHandler<TCtx = any, TRes = void> = [
@@ -30,9 +30,7 @@ type RouteMiddleware<TCtx = any> = (ctx: TCtx, next: () => Promise<any> | any) =
  */
 interface RouteMeta {
     /**
-     * Whether JWT authentication is required (default: false)
-     * true: This interface requires a valid JWT token
-     * false: This interface is public, no JWT authentication required
+     * Legacy route classification flag; does not enforce authentication.
      */
     requiresAuth?: boolean;
     /** Route description */
@@ -40,16 +38,17 @@ interface RouteMeta {
     /** Other custom metadata */
     [key: string]: unknown;
 }
+type DeclaredMeta<TMeta extends object> = TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>;
 /** Route information interface */
-interface RouteInfo {
+interface RouteInfo<TMeta extends object = RouteMeta> {
     method: string;
     path: string;
     requiresAuth?: boolean;
     /** Route metadata provided via createHandler (summary, tags, description, etc.) */
-    meta?: RouteMeta;
+    meta?: DeclaredMeta<TMeta>;
 }
 /** Application routes registry interface */
-interface AppRoutesRegistry {
+interface AppRoutesRegistry<TMeta extends object = RouteMeta> {
     publicRoutes: Array<{
         method: string;
         path: string;
@@ -58,11 +57,11 @@ interface AppRoutesRegistry {
         method: string;
         path: string;
     }>;
-    all: RouteInfo[];
+    all: RouteInfo<TMeta>[];
 }
 /** Minimal application interface that auto-router attaches to. */
-interface AppLike {
-    $routes?: AppRoutesRegistry;
+interface AppLike<TMeta extends object = RouteMeta> {
+    $routes?: AppRoutesRegistry<TMeta>;
     $registeredRoutes?: Set<string>;
     [method: string]: unknown;
 }
@@ -70,9 +69,9 @@ interface AppLike {
  * Route handler configuration interface
  * Only supports return value of createHandler function
  */
-interface RouteConfig<TCtx = any, TRes = void> {
+interface RouteConfig<TCtx = any, TRes = void, TMeta extends object = RouteMeta> {
     handler: RouteHandler<TCtx, TRes>;
-    meta?: RouteMeta;
+    meta?: DeclaredMeta<TMeta>;
     /** Route-level middleware chain, registered before the handler */
     middlewares?: RouteMiddleware<TCtx>[];
 }
@@ -89,7 +88,7 @@ interface RouteConfig<TCtx = any, TRes = void> {
  * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
  *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
  */
-declare function createHandler<TCtx = any, TRes = void>(handler: RouteHandler<TCtx, TRes>, meta?: RouteMeta, middlewares?: RouteMiddleware<TCtx>[]): RouteConfig<TCtx, TRes>;
+declare function createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(handler: RouteHandler<TCtx, TRes>, meta?: DeclaredMeta<TMeta>, middlewares?: RouteMiddleware<TCtx>[]): RouteConfig<TCtx, TRes, TMeta>;
 /** Check if a value is a RouteConfig object created by createHandler(). */
 declare function isRouteConfig(obj: unknown): obj is RouteConfig;
 
@@ -165,7 +164,7 @@ interface AutoRouterOptions {
  *     { dir: './controllers/client', prefix: '/api/client', defaultRequiresAuth: true }
  *   ]))
  */
-declare function autoRouter(options?: AutoRouterOptions | AutoRouterOptions[]): (app: AppLike) => Promise<void>;
+declare function autoRouter(options?: AutoRouterOptions | AutoRouterOptions[]): (app: AppLike<object>) => Promise<void>;
 
 /** Static route entry — callers statically import handlers and declare method/path. */
 interface StaticRoute {
@@ -192,7 +191,7 @@ interface StaticAutoRouterOptions {
     onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 /** Static router plugin for runtimes without filesystem access. */
-declare function staticAutoRouter(options: StaticAutoRouterOptions): (app: AppLike) => Promise<void>;
+declare function staticAutoRouter(options: StaticAutoRouterOptions): (app: AppLike<object>) => Promise<void>;
 
 export { autoRouter, createHandler, isRouteConfig, staticAutoRouter };
 export type { AppLike, AppRoutesRegistry, AutoRouterOptions, IgnorePattern, IgnorePatternEntry, IgnoreTarget, RouteConfig, RouteHandler, RouteInfo, RouteMeta, RouteMiddleware, StaticAutoRouterOptions, StaticRoute };

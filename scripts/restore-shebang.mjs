@@ -1,13 +1,11 @@
-import { readFileSync, writeFileSync, chmodSync } from 'node:fs'
+import { readFileSync, chmodSync } from 'node:fs'
 
 const FILE = 'dist/build-worker-manifest.js'
 const SHEBANG = '#!/usr/bin/env node'
 
-// Rollup strips shebangs. Re-add it after build (rollup-plugin-dts output for
-// the same entry keeps the header in .d.ts, which is harmless).
-const content = readFileSync(FILE, 'utf8')
-if (!content.startsWith(SHEBANG)) {
-  writeFileSync(FILE, `${SHEBANG}\n${content}`, 'utf8')
+// The banner must be emitted by Rollup so generated source-map line numbers include it.
+if (!readFileSync(FILE, 'utf8').startsWith(SHEBANG + '\n')) {
+  throw new Error('Missing CLI shebang in Rollup output')
 }
 chmodSync(FILE, 0o755)
-console.log('✅ shebang restored on dist/build-worker-manifest.js')
+console.log('✅ executable CLI verified on dist/build-worker-manifest.js')

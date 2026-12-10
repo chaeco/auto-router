@@ -3,9 +3,9 @@
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-router.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-router)
 [![codecov](https://codecov.io/gh/chaeco/auto-router/branch/main/graph/badge.svg)](https://codecov.io/gh/chaeco/auto-router)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D16.0.0-brightgreen)](https://nodejs.org/)
+[![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
-File-based automatic router plugin for Node.js frameworks (Hoa, Koa, Fastify, Express, etc.). Map your filesystem to HTTP routes — no manual route registration.
+File-based registration on a Node host, or build a static manifest for a Fetch Worker. The entries share path rules, not framework middleware APIs.
 
 ## Features
 
@@ -22,6 +22,22 @@ File-based automatic router plugin for Node.js frameworks (Hoa, Koa, Fastify, Ex
 - 🙈 Skip files/folders by name regex via `ignore` — e.g. `^__` ignores `__`-prefixed entries
 - 🌐 `staticAutoRouter` for runtimes without filesystem access (edge functions, bundled apps)
 - ☁️ **Cloudflare Workers support** — build-time manifest generation + zero-dependency `createWorkerRouter`
+
+## Entry contract
+
+| Behavior | Dynamic `autoRouter` | `staticAutoRouter` | `createWorkerRouter` |
+|---|---|---|---|
+| Installation | Discover files, import concurrently, then register in order. A config array and its prefixes are **one batch**. | Sort one supplied array and register on the host. | Resolve and sort one manifest at construction. |
+| Matching | For overlapping paths in a batch, register the literal segment before the parameter at the first differing position. Host dispatches. | Same registration rule. Neither plugin reorders routes already on the host. | Same segment priority; case-sensitive literals, case-insensitive method names. Empty segments (including trailing/repeated slashes) do not affect matching **or** identity. |
+| Parameters and duplicates | Keep parameter spelling. Same method + shape: first successful registration on the app wins; report skips via `onLog`. | Same, including across installs on the same app. Host decides slash/case matching. | First declaration wins, even before handler validation. Report both patterns at construction; supply `onDuplicate(kept, skipped)` to collect or throw. |
+| Middleware / errors | Pass `...middlewares, handler` to the host. Invalid exports log and skip (nullish default is a legacy silent skip); ignored files are not evaluated. | Same host call. Invalid handler logs and skips. Host registration failures in either Node entry are reported without recording success. | Wrapped middleware runs before manifest middleware. Invalid matched handlers/middleware and unhandled execution errors go to `onError` (default 500); a miss goes to `notFound` (default 404). |
+| Metadata / auth | After registration: author-supplied `app.$routes.all[i].meta`, resolved classification in `requiresAuth`. | Same. No credentials are checked by registration. | No registry, auth resolution or request-time `ctx.meta`. Supply application middleware or close over a policy when defining a handler. |
+
+**Host compatibility is capability-specific.** Tests use Hoa 0.4 + `@hoajs/router` 0.3 on Node 20+ for real requests, nested `(ctx, next)` middleware, decoded `ctx.req.params` and host error propagation. Express 5 is tested with a plain `(req, res)` handler, `req.params` and native error handling. There is no translation to/from Express `(req, res, next)`, Koa router middleware, or Fastify hooks. Koa needs a router; other hosts/adapters must implement the registration signature they use. Workers expose `ctx.params` and are tested with the standard Fetch API, not every vendor runtime.
+
+**Registration boundary:** await `autoRouter(options)(app)` or `staticAutoRouter(options)(app)` before serving or reading the registry. Independent installs keep host order: on a first-match host an earlier `/items/:id` can still take a later `/items/featured`. Use one merged config if they need to be sorted together.
+
+**Duplicate checks in CI:** `auto-router-build-manifest ... --fail-on-duplicate` exits nonzero before writing output, with both source files. Without the flag the CLI warns and keeps the first discovered candidate. It checks filenames and shapes, not the validity of exported JS handlers.
 
 ---
 
@@ -98,18 +114,13 @@ This copies skill files into your project's `.claude/skills/auto-router/` and `.
 ## Quick Start
 
 ```typescript
-import { autoRouter } from '@chaeco/auto-router'
+import { Hoa } from 'hoa'
+import { router } from '@hoajs/router'
+import { autoRouter, type AppLike } from '@chaeco/auto-router'
 
-const app = new YourFramework()
-
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    prefix: '/api',
-  })
-)
-
-app.listen(3000)
+const app = new Hoa().extend(router()) as Hoa & AppLike
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
+export default app
 ```
 
 Given this filesystem:
@@ -155,7 +166,9 @@ Every route file name encodes the **HTTP method** and the **URL structure**. The
 
 ### Single parameter
 
-Wrap the parameter name in square brackets `[]`. It becomes an Express-style `:param` path segment. **Parameter names keep their original casing** — `[userId]` registers as `:userId`, and `ctx.params` keys match how you wrote them. `[userId]` and `[UserID]` are treated as the same route (case-insensitive duplicate detection).
+Wrap the parameter name in square brackets `[]`. It becomes an Express-style `:param` path segment. **Parameter names keep their original casing** — `[userId]` registers as `:userId`, and `ctx.params` keys match how you wrote them.
+
+Within one router installation, static segments take precedence from left to right: `/users/:id` wins over `/:group/settings` for `/users/settings`. Controller imports run concurrently, but their completion order does not change registration order.
 
 | File name | Registers |
 |-----------|-----------|
@@ -231,7 +244,7 @@ The file name `routeName` (everything after `method-`) goes through three regex 
 
 ### Parameter name validation
 
-Parameter names (the content inside brackets) must be **ASCII letters, digits, or underscore** (`[A-Za-z0-9_]`), and **keep their original casing** — `[userId]` registers as `:userId` and `ctx.params.userId` reads the way you wrote it. Duplicate detection folds **casing only**: `get-[userId].ts` and `get-[UserID].ts` are treated as the same route (they match the same URLs), but `user_id` is a distinct name — `get-[userId].ts` and `get-[user_id].ts` register as two separate routes. The following are **rejected** — the offending file is skipped and an error is logged, instead of silently registering a broken route:
+Parameter names must contain only **ASCII letters, digits, or underscores** (`[A-Za-z0-9_]`). Duplicate detection uses the HTTP method and path shape, not parameter names: `get-[id].ts` and `get-[user_id].ts` match the same URLs, so only the first successfully registered handler is kept. `post-[id].ts` is a different method and can coexist. Invalid names are skipped and logged:
 
 | Invalid | Reason |
 |---------|--------|
@@ -314,16 +327,7 @@ export default createHandler(
 )
 ```
 
-- Registered as `app[method](path, ...middlewares, handler)` — matches the
-  variadic middleware signature Hoa, Koa and Express all use.
-- Works for every registration path: file-based `autoRouter`, `staticAutoRouter`,
-  and `createWorkerRouter`.
-- In Workers, middlewares run as a Koa-style chain: each receives `(ctx, next)`,
-  the final `next` invokes the handler; a middleware that short-circuits (no
-  `next()` call, e.g. a `zodValidator` 400) stops the chain without calling the
-  handler.
-- Middlewares are framework-agnostic — attach `@hoajs/zod` on Hoa,
-  `express-validator` on Express, or any `(ctx, next)` middleware elsewhere.
+Node passes middleware to its host unchanged; Worker executes its own `(ctx, next)` chain. Reuse a middleware only where the context and signature agree.
 
 ### Strict mode
 
@@ -345,6 +349,29 @@ autoRouter({ dir: './controllers', strict: false })
 ---
 
 ## Auth & Permissions
+
+### Adopting application metadata without changing access
+
+An absent or empty `meta` means **the author supplied no metadata**, not “public”.
+Read `route.requiresAuth` for the resolved group. Only explicit `meta.requiresAuth`
+overrides force rules; other metadata does not. The plugin neither verifies a token
+nor injects a policy into the request. Enforce access in application/host middleware
+for the matched route; do not compare a concrete URL with a parameterized registry path.
+
+For example, keep `defaultRequiresAuth: true`, `forcePublic: ['/health', '/staff']`
+and `forceProtected: ['/staff', '/signup']` during migration:
+
+| Route | Old declaration → new declaration | Group before → after |
+|---|---|---|
+| /health | no meta → no meta | public → public (forcePublic) |
+| /staff | no meta → `{ audit: 'staff' }` | protected → protected (both match; protected wins) |
+| /signup | `{ requiresAuth: false }` → `{ access: 'public', requiresAuth: false }` | public → public (explicit override) |
+| /inherited | no meta → no meta | protected → protected (default) |
+
+`access` and `audit` are application fields, not built-in policy. If a future release
+moves classification out of the router, migrate defaults, force rules, explicit overrides
+and both group consumers together; first compare the resolved lists. Nothing is removed here.
+
 
 ### Configuration modes
 
@@ -413,7 +440,7 @@ forceProtected: [
 ### Priority chain
 
 ```
-createHandler explicit meta  >  forceProtected / forcePublic  >  defaultRequiresAuth
+explicit meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresAuth
 ```
 
 1. **Explicit meta wins.** If a route uses `createHandler(fn, { requiresAuth: true })`, no `forcePublic` pattern can override it.
@@ -531,19 +558,7 @@ app.$routes.protectedRoutes // { method, path }[]  — protected routes
 
 `RouteInfo` contains `method`, `path`, `requiresAuth`, and `meta` (the `RouteMeta` passed to `createHandler`, if any).
 
-This is designed for integrating with auth middleware:
-
-```typescript
-app.use(async (ctx, next) => {
-  const isProtected = app.$routes.protectedRoutes.some(
-    r => r.method === ctx.method && r.path === ctx.path
-  )
-  if (isProtected) {
-    // verify JWT token, session, etc.
-  }
-  await next()
-})
-```
+Use the registry for startup classification. Bind authorization to the matched route; a raw URL is not a registry key.
 
 ---
 
@@ -615,9 +630,11 @@ export default createHandler(
 
 ## Type Safety
 
+The third type argument in `createHandler<Ctx, Res, Meta>` is optional. Inference preserves custom fields; pass an application interface to constrain policy values. `AppLike<Meta>`, `AppRoutesRegistry<Meta>` and `RouteInfo<Meta>` keep those types on reads without requiring a string index signature.
+
 `RouteHandler<TCtx, TRes>` is a conditional generic that adapts to your framework:
 
-### Single-context frameworks (Hoa, Koa, Fastify)
+### Single-context handlers (for example, Hoa)
 
 ```typescript
 import { createHandler } from '@chaeco/auto-router'
@@ -915,13 +932,15 @@ interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
   env: TEnv                             // Worker environment bindings (KV, D1, secrets)
   ctx: TCtx                             // ExecutionContext (waitUntil, passThroughOnException)
   params: Record<string, string>        // Route parameters (:id, :userId, etc.) — case preserved
-  res: {                                // Response builder (only used if handler returns undefined)
+  res: {                                // Response builder (body used for nullish result)
     status: number
     headers: Record<string, string>
     body: string | ArrayBuffer | ReadableStream | null
   }
 }
 ```
+
+**Middleware results:** Call `next()` at most once per layer and await or return it. A second call rejects without repeating downstream work. Not calling it short-circuits. Awaiting without returning forwards the downstream result; an explicit return wins (including `false` or `0`). A `Response` is used intact, without merging `ctx.res`. Other non-null values use the final status and headers with a JSON body. Explicit `null`, or a whole chain with no value, selects the final `ctx.res` including its body.
 
 **Response handling:**
 
@@ -961,6 +980,8 @@ npx auto-router-build-manifest <controllersDir> <outputFile> [options]
 |--------|---------|-------------|
 | `--prefix` | `/api` | Route prefix |
 | `--ext` | `ts` | File extension to scan (`ts` or `js`) |
+| `--ignore` | — | Repeatable basename regex for files/directories |
+| `--fail-on-duplicate` | off | Reject duplicate shapes before writing output |
 
 **Examples:**
 
@@ -1005,21 +1026,7 @@ export default requireAuth(async (ctx) => {
 
 #### Performance characteristics
 
-`createWorkerRouter` uses a **linear scan (O(n))** to match routes:
-
-- **Fast for typical Workers apps** — most Workers have 10-50 routes; linear scan adds < 100μs per request
-- **Recommended limit: < 100 routes** — beyond this, consider splitting into multiple Workers or using a trie-based router
-- **No regex compilation overhead** — routes are matched by string comparison, not precompiled regexes
-
-The simple implementation prioritizes:
-- **Zero dependencies** — no router library to bundle
-- **Minimal code size** — ~120 lines, < 1KB minified
-- **Debuggability** — straightforward logic, no hidden complexity
-
-For most Workers use cases, this is the right tradeoff. If you have 100+ routes and measure matching as a bottleneck, consider:
-- Grouping related routes into separate Workers (e.g., `/api/v1/*` vs `/api/v2/*`)
-- Using a prefix-based dispatch before calling `createWorkerRouter`
-- Implementing a custom trie-based matcher (outside this library's scope)
+Matching scans routes linearly. See the [reproducible baseline](docs/benchmarks.md) for Node discovery/registration and Worker first/last/miss dispatch; route count alone is not a latency budget.
 
 #### Deployment example
 
@@ -1190,6 +1197,7 @@ For Cloudflare Workers and other Web Platform `fetch(request, env, ctx)` runtime
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `routes` | `WorkerManifestRoute[]` | **required** | Array of routes (from generated manifest) |
+| `onDuplicate` | `(kept, skipped) => void` | warn | Called at construction; may throw to reject the manifest |
 | `notFound` | `(req, env, ctx) => Response \| Promise<Response>` | `404 'Not Found'` | Custom 404 handler |
 | `onError` | `(err, req, env, ctx) => Response \| Promise<Response>` | `500 'Internal Server Error'` | Custom error handler |
 
@@ -1200,6 +1208,7 @@ interface WorkerManifestRoute<TEnv = unknown, TCtx = ExecutionContext> {
   pattern: string   // Express-style path: '/api/users/:id'
   method: string    // 'GET', 'POST', etc.
   handler: unknown  // Route handler function or createHandler result
+  middlewares?: RouteMiddleware<WorkerRouteContext<TEnv, TCtx>>[]
 }
 ```
 
@@ -1222,7 +1231,7 @@ interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
 **CLI for manifest generation:**
 
 ```bash
-npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts]
+npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]
 ```
 
 See [Cloudflare Workers](#cloudflare-workers) section for complete usage.
@@ -1230,11 +1239,11 @@ See [Cloudflare Workers](#cloudflare-workers) section for complete usage.
 ### `createHandler(handler, meta?, middlewares?)`
 
 ```typescript
-createHandler<TCtx = any, TRes = void>(
+createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
   handler: RouteHandler<TCtx, TRes>,
-  meta?: RouteMeta,
+  meta?: TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>,
   middlewares?: RouteMiddleware<TCtx>[]
-): RouteConfig<TCtx, TRes>
+): RouteConfig<TCtx, TRes, TMeta>
 ```
 
 Wraps a handler function with metadata. An empty `{}` meta is normalized to `undefined`, and an empty `[]` middlewares is normalized to `undefined`.
@@ -1243,9 +1252,9 @@ Wraps a handler function with metadata. An empty `{}` meta is normalized to `und
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `requiresAuth` | `boolean` | Whether auth is required |
+| `requiresAuth` | `boolean` | Compatibility classification flag, not enforcement |
 | `description` | `string` | Human-readable route description |
-| `[key: string]` | `any` | Any custom metadata |
+| `[key: string]` | `unknown` | Any custom metadata |
 
 **`RouteMiddleware`:**
 

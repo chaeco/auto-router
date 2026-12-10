@@ -1,5 +1,5 @@
 // GET /api/admin/users — admin: list all users
-import { createHandler } from '../../../src'
+import { createHandler } from '@chaeco/auto-router'
 
 export default createHandler(
   async (ctx: any) => {

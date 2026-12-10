@@ -1,6 +1,6 @@
-import { loadRoutes } from './load-routes'
+import { loadRoutes, type LoadRoutesOptions } from './load-routes'
 import type { AppLike } from './handler'
-import { compileIgnorePatterns, type CompiledIgnorePattern, type IgnorePattern } from './ignore'
+import { compileIgnorePatterns, type IgnorePattern } from './ignore'
 
 /** Single auto-router configuration options. */
 export interface AutoRouterOptions {
@@ -58,20 +58,10 @@ export interface AutoRouterOptions {
  */
 export function autoRouter(
   options: AutoRouterOptions | AutoRouterOptions[] = {}
-): (app: AppLike) => Promise<void> {
+): (app: AppLike<object>) => Promise<void> {
   const optionsArray = Array.isArray(options) ? options : [options]
 
-  const expandedOptionsArray: Array<{
-    dir: string
-    prefix: string
-    defaultRequiresAuth: boolean
-    strict: boolean
-    logging: boolean
-    forcePublic?: string[]
-    forceProtected?: string[]
-    ignore: CompiledIgnorePattern[]
-    onLog?: (level: 'info' | 'warn' | 'error', message: string) => void
-  }> = []
+  const expandedOptionsArray: LoadRoutesOptions[] = []
 
   for (const config of optionsArray) {
     // Compile once per config — shared by every prefix the config expands into.
@@ -96,13 +86,11 @@ export function autoRouter(
     }
   }
 
-  return async function (app: AppLike) {
+  return async function (app: AppLike<object>) {
     if (!app) {
       throw new Error('Auto-router plugin requires an application instance')
     }
 
-    for (const finalOptions of expandedOptionsArray) {
-      await loadRoutes(app, finalOptions)
-    }
+    await loadRoutes(app, expandedOptionsArray)
   }
 }

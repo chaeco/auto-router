@@ -56,6 +56,7 @@ npm run dev
 # 或构建后运行
 npm run build
 npm start
+node check.mjs
 ```
 
 ### 多层级配置示例
@@ -66,7 +67,7 @@ npm start
 
 ## API 端点
 
-示例通过 `app.fetch` 发起进程内请求，不监听端口：`GET /api/users/42/settings` 返回 200，正文含 `userId: "42"`。只演示路由注册与分类，不安装认证或请求体解析中间件。
+`npm start` 加载编译后的应用，不监听端口。`node check.mjs` 检查必需路由，并通过 `app.fetch` 验收：匿名访问 `GET /api/users/42/settings` 返回 401，携带临时会话返回 200，正文含 `userId: "42"`；匿名访问 `GET /api/users` 返回 200。settings 的认证由示例中间件执行，不是路由分类自动提供的保护。
 
 ## 控制器文件命名规则
 

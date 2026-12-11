@@ -844,3 +844,26 @@ code, pre {
 
   .backdrop__grid { animation: none; }
 }
+
+/* ── 语言切换（与 docs.html 共用 same localStorage key） ───────── */
+[data-lang="zh"] .lang-en { display: none; }
+[data-lang="en"] .lang-zh { display: none; }
+
+.lang-toggle {
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+.lang-toggle:hover {
+  color: var(--text);
+  border-color: var(--accent-data);
+  background: rgba(34, 211, 238, 0.08);
+}

@@ -6,6 +6,42 @@
 (() => {
   'use strict';
 
+  /* ------------------------------------------------------------------ *
+   * 语言：与 docs.html 共用 localStorage 'lang'，默认跟随浏览器
+   * ------------------------------------------------------------------ */
+
+  const TITLES = {
+    zh: 'Auto Router — 文件即路由 · Node.js',
+    en: 'Auto Router — file-based routing for Node.js',
+  };
+  const DESCRIPTIONS = {
+    zh: 'Auto Router：基于文件结构的 Node.js 自动路由插件。零配置、类型安全、内置权限元数据，支持 Cloudflare Workers。',
+    en: 'Auto Router: file-based routing for Node.js. Zero config, type safe, built-in auth metadata, Cloudflare Workers support.',
+  };
+
+  function applyLang(lang) {
+    const next = lang === 'en' ? 'en' : 'zh';
+    document.body.setAttribute('data-lang', next);
+    document.documentElement.setAttribute('lang', next === 'zh' ? 'zh-CN' : 'en');
+    try { localStorage.setItem('lang', next); } catch { /* storage may be blocked */ }
+    document.title = TITLES[next];
+    const meta = document.querySelector('meta[name="description"]');
+    if (meta) meta.setAttribute('content', DESCRIPTIONS[next]);
+    // ARIA labels cannot be duplicated per language, so update them in place.
+    document.querySelectorAll('[data-aria-zh][data-aria-en]').forEach(el => {
+      el.setAttribute('aria-label', el.getAttribute(next === 'zh' ? 'data-aria-zh' : 'data-aria-en'));
+    });
+  }
+
+  window.toggleLang = () => applyLang(document.body.getAttribute('data-lang') === 'en' ? 'zh' : 'en');
+
+  // A language chosen on docs.html carries back here, and vice versa.
+  let savedLang = null;
+  try { savedLang = localStorage.getItem('lang'); } catch { /* storage may be blocked */ }
+  // ?lang=zh|en lets a shared link open in a chosen language.
+  const urlLang = new URLSearchParams(location.search).get('lang');
+  applyLang(urlLang === 'zh' || urlLang === 'en' ? urlLang : (savedLang || (navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en')));
+
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ------------------------------------------------------------------ *

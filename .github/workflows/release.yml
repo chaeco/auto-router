@@ -1,6 +1,8 @@
 name: Release
 
-on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
   push:
     tags: ['v*']
 
@@ -25,6 +27,16 @@ jobs:
         with:
           name: npm-package
           path: packed
+      - name: Registry auth preflight (never prints the token)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::NPM_TOKEN is empty in this repository - the org secret is not shared with this repo (check 'Selected repositories')."
+            exit 1
+          fi
+          npm whoami || { echo "::error::NPM_TOKEN reached npm but was rejected - the token is expired or revoked."; exit 1; }
+          npm view @chaeco/auto-router version >/dev/null || { echo "::error::The authenticated account cannot read @chaeco/auto-router - it lacks publish permission on the @chaeco scope."; exit 1; }
       - name: Publish exactly the verified archive (no checkout, pack or rebuild)
         working-directory: packed
         run: |

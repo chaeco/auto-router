@@ -28,6 +28,18 @@ jobs:
       - name: Validate JS syntax
         run: node --check website/app.js
 
+      # docs/index.html is the single source for the bilingual reference; the
+      # landing page links to it at /docs.html, so it is copied at deploy time
+      # instead of being maintained as a second copy in website/.
+      - name: Assemble site (landing + bilingual reference)
+        run: |
+          node scripts/inject-version.js --check
+          if git ls-files --error-unmatch website/docs.html >/dev/null 2>&1; then
+            echo "::error::website/docs.html is generated from docs/index.html and must not be committed."
+            exit 1
+          fi
+          cp docs/index.html website/docs.html
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -176,7 +176,7 @@
   <!-- Navigation -->
   <nav class="fixed top-0 left-0 right-0 z-50 nav-bg">
     <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-      <a href="#" class="flex items-center gap-3">
+      <a href="./index.html" class="flex items-center gap-3">
         <div class="w-8 h-8 rounded-lg flex items-center justify-center" style="background: var(--accent);">
           <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"/>
@@ -203,6 +203,9 @@
 
         <a href="#api" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">API</a>
         <a href="#api" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">API</a>
+
+        <a href="./index.html" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">Home</a>
+        <a href="./index.html" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">首页</a>
 
         <!-- Theme Toggle -->
         <button class="btn-theme" onclick="toggleTheme()" title="Toggle theme">
@@ -873,8 +876,8 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
             <span class="text-xs px-2 py-1 rounded" style="background: rgba(59, 130, 246, 0.1); color: #60a5fa;">Workers</span>
           </div>
           <p class="mt-2" style="color: var(--text-tertiary);">
-            <span class="lang-en">For Cloudflare Workers. Zero-dependency router with fetch(req, env, ctx) signature.</span>
-            <span class="lang-zh">用于 Cloudflare Workers。零依赖路由器，支持 fetch(req, env, ctx) 签名。</span>
+            <span class="lang-en">For Cloudflare Workers. Zero-dependency router with fetch(req, env, ctx) signature. Duplicate routes warn at construction; pass <code>onDuplicate: 'reject'</code> to fail instead, or a function to collect them.</span>
+            <span class="lang-zh">用于 Cloudflare Workers。零依赖路由器，支持 fetch(req, env, ctx) 签名。重复路由在构造时警告；传 <code>onDuplicate: 'reject'</code> 改为直接失败，或传函数自行收集。</span>
           </p>
         </div>
         <div class="p-6">
@@ -885,6 +888,26 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
 <span class="keyword">const</span> router = <span class="function">createWorkerRouter</span>({ routes })
 
 <span class="keyword">export default</span> { fetch: router.fetch }</pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- manifest CLI -->
+      <div class="section-card overflow-hidden mb-8">
+        <div class="p-6" style="border-bottom: 1px solid var(--border-color);">
+          <div class="flex items-center gap-3 flex-wrap">
+            <code class="font-mono text-lg" style="color: var(--accent);">auto-router-build-manifest &lt;dir&gt; &lt;out&gt;</code>
+            <span class="text-xs px-2 py-1 rounded" style="background: rgba(59, 130, 246, 0.1); color: #60a5fa;">CLI</span>
+          </div>
+          <p class="mt-2" style="color: var(--text-tertiary);">
+            <span class="lang-en">Generates the route manifest a Worker imports at build time. Flags: <code>--prefix</code>, <code>--ext</code>, <code>--ignore</code>, and <code>--fail-on-duplicate</code> to stop the build on a duplicate route.</span>
+            <span class="lang-zh">在构建时生成 Worker 导入的路由清单。参数：<code>--prefix</code>、<code>--ext</code>、<code>--ignore</code>，以及 <code>--fail-on-duplicate</code>（遇到重复路由直接让构建失败）。</span>
+          </p>
+        </div>
+        <div class="p-6">
+          <div class="code-block">
+            <pre class="code-content">npx auto-router-build-manifest ./controllers ./worker-routes.ts \
+  --prefix /api --fail-on-duplicate</pre>
           </div>
         </div>
       </div>

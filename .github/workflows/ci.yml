@@ -68,6 +68,9 @@ jobs:
           test "${#packages[@]}" -eq 1
           npm run test:package -- "${packages[0]}"
           tar -xzf "${packages[0]}" --strip-components=1 package/dist
+      - name: Check the docs version badge is not stale
+        run: npm run build:docs -- --check
+
       - run: npm run test:coverage -- --runInBand
       - name: Upload coverage
         if: matrix.os == 'ubuntu-latest' && matrix.node == '20.x'

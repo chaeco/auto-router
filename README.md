@@ -1,6 +1,6 @@
 # @chaeco/auto-router
 
-**English** · [简体中文](./README-zh.md)
+**English** · [简体中文](./README-zh.md) · [Docs](https://chaeco.github.io/auto-router/docs.html) · [Website](https://chaeco.github.io/auto-router/)
 
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-router.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-router)
 [![codecov](https://codecov.io/gh/chaeco/auto-router/branch/main/graph/badge.svg)](https://codecov.io/gh/chaeco/auto-router)

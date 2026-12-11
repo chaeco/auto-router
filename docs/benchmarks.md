@@ -3,9 +3,16 @@
 From the repository root: `npm ci && npm run build && npm run bench`.
 This is a comparison point for future changes, not a CI threshold or a Cloudflare latency claim.
 
-Windows x64 10.0.28000, Intel Core i5-14400, Node 24.23.0. One local run; median of
-five measured rounds after one warmup per case. File creation, compilation of the
-internal scanner, Worker construction and Request/Response creation are outside the timers.
+Windows x64 10.0.28000, Intel Core i5-14400, Node 24.23.0. One local run on an idle
+machine; median of five measured rounds after one warmup per case. File creation,
+compilation of the internal scanner, Worker construction and Request/Response
+creation are outside the timers.
+
+**Read this as an order of magnitude, not a score.** Re-running the same commit on a
+busy machine varied by up to ~2.5× on the 1,000-route rows (discovery 4.9–9.7 ms,
+Worker last match 28–47 µs), while the dispatch code was byte-identical. Compare
+runs taken the same way on the same machine; a single sample is not a regression
+or an improvement.
 
 | Routes | Node discovery (ms) | Node static registration (ms) | Node warm dynamic install (ms) | Worker first (µs/request) | Worker last (µs/request) | Worker miss (µs/request) |
 |---:|---:|---:|---:|---:|---:|---:|

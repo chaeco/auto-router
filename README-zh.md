@@ -1119,7 +1119,7 @@ id = "your-kv-namespace-id"
     "typescript": "^5.5.0"
   },
   "dependencies": {
-    "@chaeco/auto-router": "^0.2.0"
+    "@chaeco/auto-router": "^0.4.1"
   }
 }
 ```

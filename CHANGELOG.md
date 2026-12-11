@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.1 — 2026-12-11
+
+### Fixed
+
+A plain-JS configuration that still passed a removed auth option was accepted and silently ignored, so an app could keep believing its admin routes were protected while nothing guarded them. That is now impossible:
+
+- `autoRouter()` and `staticAutoRouter()` throw on `defaultRequiresAuth`, `forcePublic` or `forceProtected`, naming the offending option (and the config index for merged configs) plus the migration path.
+- Route metadata that still declares `requiresAuth` triggers one process-wide warning. The value still passes through to `app.$routes.all[i].meta` untouched — it is user data now, just no longer read by the router.
+- Cost of the check is one property lookup per config at construction; registered routes and request handling are unchanged.
+
 ## 0.4.0 — 2026-12-11
 
 ### Breaking

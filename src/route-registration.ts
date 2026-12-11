@@ -1,6 +1,7 @@
 import type { LogFn } from './log'
 import type { AppLike, RouteConfig, RouteInfo } from './handler'
 import { routeDedupeKey, type RouteOrderable } from './route-order'
+import { warnIfRemovedAuthMeta } from './removed-auth'
 
 interface RegistrationOptions {
   logging: boolean
@@ -28,6 +29,9 @@ export function createRegistration(app: AppLike<object>, options: RegistrationOp
 
   async function register(route: RouteOrderable, { handler, meta, middlewares }: RouteConfig) {
     const { path, method } = route
+    // Metadata is user data and passes through untouched; warn once that the old
+    // built-in auth flag is no longer read, so nobody assumes it still guards.
+    warnIfRemovedAuthMeta(meta, `${method.toUpperCase()} ${path}`)
     const key = routeDedupeKey(method, path)
     while (pending.has(key)) {
       try {

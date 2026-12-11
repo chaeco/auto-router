@@ -3,6 +3,7 @@ import type { LogFn } from './log'
 import { validateRouteName } from './parse-route'
 import { compareRouteOrder } from './route-order'
 import { createRegistration } from './route-registration'
+import { assertNoRemovedAuthOptions } from './removed-auth'
 
 /** Static route entry — callers statically import handlers and declare method/path. */
 export interface StaticRoute {
@@ -26,6 +27,7 @@ export interface StaticAutoRouterOptions {
 
 /** Static router plugin for runtimes without filesystem access. */
 export function staticAutoRouter(options: StaticAutoRouterOptions) {
+  assertNoRemovedAuthOptions(options, 'staticAutoRouter() options')
   const { routes, logging = true } = options
 
   return async function (app: AppLike<object>) {

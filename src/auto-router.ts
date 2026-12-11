@@ -2,6 +2,7 @@ import { loadRoutes, type LoadRoutesOptions } from './load-routes'
 import type { AppLike } from './handler'
 import type { LogFn } from './log'
 import { compileIgnorePatterns, type IgnorePattern } from './ignore'
+import { assertNoRemovedAuthOptions } from './removed-auth'
 
 /**
  * Single auto-router configuration options.
@@ -58,7 +59,10 @@ export function autoRouter(
 
   const expandedOptionsArray: LoadRoutesOptions[] = []
 
-  for (const config of optionsArray) {
+  for (const [index, config] of optionsArray.entries()) {
+    // Fail fast instead of silently dropping a removed auth promise.
+    assertNoRemovedAuthOptions(config, Array.isArray(options) ? `autoRouter() config[${index}]` : 'autoRouter() options')
+    // Compile once per config — shared by every prefix the config expands into.
     // Compile once per config — shared by every prefix the config expands into.
     const ignore = compileIgnorePatterns(config.ignore)
     const prefixes = Array.isArray(config.prefix)

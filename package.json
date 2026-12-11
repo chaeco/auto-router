@@ -1,6 +1,6 @@
 {
   "name": "@chaeco/auto-router",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "File-based Node.js route registration and a Fetch router for Workers",
   "type": "module",
   "main": "dist/index.js",

@@ -1,118 +1,37 @@
 # @chaeco/auto-router
 
-**English** · [简体中文](./README-zh.md) · [Docs](https://chaeco.github.io/auto-router/docs.html) · [Website](https://chaeco.github.io/auto-router/)
+`@chaeco/auto-router` maps a controller file name to a route — `get-users.ts` serves `GET /api/users` — registering it live on a Node host, or as a build-time manifest for a Fetch Worker.
 
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-router.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-router)
 [![codecov](https://codecov.io/gh/chaeco/auto-router/branch/main/graph/badge.svg)](https://codecov.io/gh/chaeco/auto-router)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
-File-based registration on a Node host, or build a static manifest for a Fetch Worker. The entries share path rules, not framework middleware APIs.
+**[English](./README.md) · [简体中文](./README-zh.md) · [CHANGELOG](./CHANGELOG.md) · [llms.txt](./llms.txt) · [AGENTS.md](./AGENTS.md)**
 
-## Features
-
-- 🚀 Zero-config automatic routing from file structure
-- 📁 Nested directory support with automatic path building
-- ⚡ Dynamic parameter `[param]` syntax — single and multi-parameter routes
-- 🧩 Metadata pass-through (`createHandler`) — recorded on the registry, never interpreted; authentication stays in application middleware
-- 🔍 Built-in validation for file naming, parameters, and duplicate routes
-- 📝 Full TypeScript support — `RouteHandler<TCtx, TRes>` generic, framework-agnostic
-- 🛡️ Cross-instance duplicate route detection via shared `app.$registeredRoutes`
-- 🎛️ Prefix array support — same controllers under multiple prefixes
-- 🧩 Merged multi-configuration support — one call, many directories
-- 📢 Custom logging via `onLog` callback
-- 🙈 Skip files/folders by name regex via `ignore` — e.g. `^__` ignores `__`-prefixed entries
-- 🌐 `staticAutoRouter` for runtimes without filesystem access (edge functions, bundled apps)
-- ☁️ **Cloudflare Workers support** — build-time manifest generation + zero-dependency `createWorkerRouter`
-
-## Entry contract
-
-| Behavior | Dynamic `autoRouter` | `staticAutoRouter` | `createWorkerRouter` |
-|---|---|---|---|
-| Installation | Discover files, import concurrently, then register in order. A config array and its prefixes are **one batch**. | Sort one supplied array and register on the host. | Resolve and sort one manifest at construction. |
-| Matching | For overlapping paths in a batch, register the literal segment before the parameter at the first differing position. Host dispatches. | Same registration rule. Neither plugin reorders routes already on the host. | Same segment priority; case-sensitive literals, case-insensitive method names. Empty segments (including trailing/repeated slashes) do not affect matching **or** identity. |
-| Parameters and duplicates | Keep parameter spelling. Same method + shape: first successful registration on the app wins; report skips via `onLog`. | Same, including across installs on the same app. Host decides slash/case matching. | First declaration wins, even before handler validation. Report both patterns at construction; supply `onDuplicate(kept, skipped)` to collect or throw. |
-| Middleware / errors | Pass `...middlewares, handler` to the host. Invalid exports log and skip (nullish default is a legacy silent skip); ignored files are not evaluated. | Same host call. Invalid handler logs and skips. Host registration failures in either Node entry are reported without recording success. | Wrapped middleware runs before manifest middleware. Invalid matched handlers/middleware and unhandled execution errors go to `onError` (default 500); a miss goes to `notFound` (default 404). |
-| Metadata | After registration: author-supplied `app.$routes.all[i].meta`. The router never interprets it — auth is application middleware. | Same. | No registry and no request-time `ctx.meta`. Supply application middleware or close over a policy when defining a handler. |
-
-**Host compatibility is capability-specific.** Tests use Hoa 0.4 + `@hoajs/router` 0.3 on Node 20+ for real requests, nested `(ctx, next)` middleware, decoded `ctx.req.params` and host error propagation. Express 5 is tested with a plain `(req, res)` handler, `req.params` and native error handling. There is no translation to/from Express `(req, res, next)`, Koa router middleware, or Fastify hooks. Koa needs a router; other hosts/adapters must implement the registration signature they use. Workers expose `ctx.params` and are tested with the standard Fetch API, not every vendor runtime.
-
-**Registration boundary:** await `autoRouter(options)(app)` or `staticAutoRouter(options)(app)` before serving or reading the registry. Independent installs keep host order: on a first-match host an earlier `/items/:id` can still take a later `/items/featured`. Use one merged config if they need to be sorted together.
-
-**Duplicate checks in CI:** `auto-router-build-manifest ... --fail-on-duplicate` exits nonzero before writing output, with both source files. Without the flag the CLI warns and keeps the first discovered candidate. It checks filenames and shapes, not the validity of exported JS handlers.
-
----
-
-## Installation
+## Install
 
 ```bash
 npm install @chaeco/auto-router
 ```
 
-### AI Tool Skills
+| Requirement | Value | Source |
+|---|---|---|
+| Node.js | `>=18.0.0` | `package.json` → `engines.node` |
+| Module format | ESM only — `"type": "module"`, `exports` has an `import` condition and no `require` condition | `package.json` |
+| Runtime dependencies | none (Node built-ins plus Fetch API globals) | `package.json` has no `dependencies` field |
+| Type definitions | `dist/index.d.ts`, `dist/worker-manifest.d.ts` — bundled, no `@types` package needed | `package.json` → `types`, `exports` |
+| Host | any object exposing `app[method](path, ...middlewares, handler)` | `src/route-registration.ts:48` |
 
-This package includes AI agent skills for Claude Code and OpenAI Codex. After installation, run this once:
+Optional: the package ships agent skills for Claude Code and OpenAI Codex. After installing, run this once and the skill files are copied into `.claude/skills/auto-router/` and `.codex/skills/auto-router/`:
 
 ```bash
 npx auto-router-init-skills
 ```
 
-This copies skill files into your project's `.claude/skills/auto-router/` and `.codex/skills/auto-router/`. AI tools will then enforce file naming rules, export conventions, metadata conventions, and best practices when creating routes.
+## Quick start
 
----
-
-## Table of Contents
-
-- [Quick Start](#quick-start)
-- [File Naming Convention](#file-naming-convention)
-  - [Basic formats](#basic-formats)
-  - [Single parameter](#single-parameter)
-  - [Multiple parameters](#multiple-parameters)
-  - [Dynamic directory names](#dynamic-directory-names)
-  - [Choosing flat files vs nested directories](#choosing-flat-files-vs-nested-directories)
-  - [Route conversion rules (reference)](#route-conversion-rules-reference)
-- [Export Methods](#export-methods)
-  - [Method 1: Pure function](#method-1-pure-function)
-  - [Method 2: createHandler wrapper](#method-2-createhandler-wrapper)
-  - [Method 3: createHandler with route-level middlewares](#method-3-createhandler-with-route-level-middlewares)
-  - [Strict mode](#strict-mode)
-- [Authentication (application middleware)](#authentication-application-middleware)
-  - [Global guard](#global-guard)
-  - [Per-route guard](#per-route-guard)
-  - [Migrating from router-level classification](#migrating-from-router-level-classification)
-- [Configuration](#configuration)
-  - [Single configuration](#single-configuration)
-  - [Prefix array](#prefix-array)
-  - [Merged configuration (array)](#merged-configuration-array)
-  - [Multiple calls](#multiple-calls)
-  - [No prefix](#no-prefix)
-- [Route Registry](#route-registry)
-- [API Documentation Generation](#api-documentation-generation)
-  - [OpenAPI / Swagger](#openapi--swagger)
-  - [Postman Collection](#postman-collection)
-  - [Tags / Grouping](#tags--grouping)
-- [Type Safety](#type-safety)
-- [Logging](#logging)
-- [Ignore](#ignore)
-- [Validation Rules](#validation-rules)
-- [Best Practices](#best-practices)
-- [Runtimes Without Filesystem Access](#runtimes-without-filesystem-access)
-  - [staticAutoRouter](#staticautorouter)
-  - [Cloudflare Workers](#cloudflare-workers)
-- [API Reference](#api-reference)
-  - [autoRouter(options)](#autorouteroptions)
-  - [staticAutoRouter(options)](#staticautorouteroptions)
-  - [createWorkerRouter(options)](#createworkerrouteroptions)
-  - [createHandler(handler, meta?, middlewares?)](#createhandlerhandler-meta-middlewares)
-  - [isRouteConfig(obj)](#isrouteconfigobj)
-  - [Exported types](#exported-types)
-- [License](#license)
-
----
-
-## Quick Start
-
-```typescript
+```ts
 import { Hoa } from 'hoa'
 import { router } from '@hoajs/router'
 import { autoRouter, type AppLike } from '@chaeco/auto-router'
@@ -122,9 +41,9 @@ await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 export default app
 ```
 
-Given this filesystem:
+Given this directory:
 
-```
+```text
 controllers/
   get-users.ts                                      → GET /api/users
   get-[id].ts                                       → GET /api/:id
@@ -142,408 +61,449 @@ controllers/
     get-dashboard.ts                                → GET /api/admin/dashboard
 ```
 
-No manual `app.get(...)` calls needed. Every `.ts` file becomes a route.
+Two calls that explain most of the model:
 
----
+```ts
+/* controllers/get-users.ts — a plain function is a complete route */
+export default async (ctx) => {
+  ctx.res.body = { users: [] }          // Hoa writes the response body here
+}
 
-## File Naming Convention
+/* controllers/get-[id].ts — the parameter keeps its declared name */
+export default async (ctx) => {
+  ctx.res.body = { id: ctx.req.params.id }
+}
+```
 
-Every route file name encodes the **HTTP method** and the **URL structure**. The auto-router parses the file name and converts it into a framework route registration.
+| Step | What happens | Source |
+|---|---|---|
+| 1 | The plugin scans `dir` depth-first, entries sorted by name, and keeps `.ts` (except `.d.ts`) and `.js` files whose name starts with a lowercase HTTP method | `src/scan-controllers.ts:44`, `:70` |
+| 2 | Each file name becomes a path; the configured `prefix` is prepended | `src/scan-controllers.ts:133`, `:170` |
+| 3 | All candidates of one batch are sorted by segment priority | `src/load-routes.ts:70`, `src/route-order.ts:40` |
+| 4 | Modules are imported concurrently, then registered in that sorted order | `src/load-routes.ts:74`, `:81` |
+| 5 | A registration that the host accepts is appended to `app.$routes.all` | `src/route-registration.ts:65` |
 
-### Basic formats
+Await the plugin (`await autoRouter(options)(app)`) before serving requests or reading the registry.
 
-| File name | Registers |
-|-----------|-----------|
-| `get.ts` | `GET /api` (at root directory — route is the directory path) |
-| `post.ts` | `POST /api` |
-| `admin/get.ts` | `GET /api/admin` |
-| `users/post.ts` | `POST /api/users` |
-| `get-users.ts` | `GET /api/users` |
-| `post-login.ts` | `POST /api/login` |
+## API
 
-**Rule:** A file named exactly `{method}.ts` uses the **directory path** as the route. A file named `{method}-{name}.ts` appends `name` to the directory path.
+Public surface of the package. `dist/index.d.ts` declares exactly `autoRouter`, `createHandler`, `isRouteConfig`, `staticAutoRouter` plus types; the `@chaeco/auto-router/worker-manifest` subpath declares `createWorkerRouter` plus types. The manifest CLI is a `bin`, not an import — its contract is in [Behavior](#build-time-manifest-cli).
 
-### Single parameter
+### `autoRouter(options?) => (app) => Promise<void>`
 
-Wrap the parameter name in square brackets `[]`. It becomes an Express-style `:param` path segment. **Parameter names keep their original casing** — `[userId]` registers as `:userId`, and `ctx.params` keys match how you wrote them.
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `options` | `AutoRouterOptions \| AutoRouterOptions[]` | No | `{}` | One config, or an array of configs that form one batch |
 
-Within one router installation, static segments take precedence from left to right: `/users/:id` wins over `/:group/settings` for `/users/settings`. Controller imports run concurrently, but their completion order does not change registration order.
+`AutoRouterOptions` fields:
 
-| File name | Registers |
-|-----------|-----------|
-| `get-[id].ts` | `GET /api/:id` |
-| `delete-[id].ts` | `DELETE /api/:id` |
-| `get-[userId].ts` | `GET /api/:userId` |
-| `post-[type].ts` | `POST /api/:type` |
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `dir` | `string` | No | `'./controllers'` | Controller directory, resolved against `process.cwd()` |
+| `prefix` | `string \| string[]` | No | `'/api'` | Prepended to every discovered path; `''` registers without a prefix; an array registers each route once per entry |
+| `strict` | `boolean` | No | `true` | `true` accepts only a plain function or a `createHandler` result; `false` also accepts a plain `{ handler }` object, with a warning |
+| `logging` | `boolean` | No | `true` | Console output when no `onLog` is given |
+| `ignore` | `IgnorePattern[]` | No | `[]` | Regex patterns matched against entry basenames — see [Ignore rules](#ignore-rules) |
+| `onLog` | `(level: 'info' \| 'warn' \| 'error', message: string) => void` | No | — | Custom log sink; when present it replaces console output entirely |
 
-### Multiple parameters
+**Returns** `(app: AppLike) => Promise<void>` — a plugin. The promise settles after every route of the batch has been imported, sorted and registered on `app`.
 
-Multiple `[param]` segments in the file name are separated by `-`. Each `-` between two segments becomes a `/` in the URL.
+**Throws** — at factory call time for an invalid `ignore` entry (`src/ignore.ts:52`, `:61`, `:64`, `:70`) and for a removed auth option (`src/removed-auth.ts:32`); at plugin call time when `app` is missing (`src/auto-router.ts:87`). A missing or unreadable directory does **not** throw: it is logged as `❌ Failed to scan directory: <absolute path>` and the plugin resolves (`src/load-routes.ts:64`).
 
-| File name | Registers | Pattern |
-|-----------|-----------|---------|
-| `get-[userId]-posts.ts` | `GET /api/:userId/posts` | param + static |
-| `get-users-[id].ts` | `GET /api/users/:id` | static + param |
-| `get-[userId]-[postId].ts` | `GET /api/:userId/:postId` | param + param |
-| `put-[userId]-profile.ts` | `PUT /api/:userId/profile` | param + static |
-| `get-[org]-settings-[key].ts` | `GET /api/:org/settings/:key` | param + static + param |
-| `get-[a]-[b]-[c].ts` | `GET /api/:a/:b/:c` | three consecutive params |
+```ts
+import { autoRouter } from '@chaeco/auto-router'
 
-### Dynamic directory names
+// One directory
+await autoRouter({ dir: './controllers' })(app)
 
-Directory names can also contain `[param]` brackets. This is the recommended way to express resource hierarchies with more than two levels of nesting.
+// Same controllers under three prefixes: get-users.ts → /api/users, /v1/users, /v2/users
+await autoRouter({ dir: './controllers', prefix: ['/api', '/v1', '/v2'] })(app)
 
-| File path | Registers |
-|-----------|-----------|
-| `users/[userId]/get.ts` | `GET /api/users/:userId` |
-| `users/[userId]/posts/get.ts` | `GET /api/users/:userId/posts` |
-| `users/[userId]/posts/[postId]/get.ts` | `GET /api/users/:userId/posts/:postId` |
-| `users/[userId]/posts/get-[id].ts` | `GET /api/users/:userId/posts/:id` |
+// One batch, three directories, each entry with its own options
+await autoRouter([
+  { dir: './controllers/admin', prefix: '/api/admin', strict: true },
+  { dir: './controllers/public', prefix: '/api/public', ignore: ['^__'] },
+  { dir: './controllers/v2', prefix: ['/api/v2', '/v2'] },
+])(app)
 
-Dynamic directories and file-level params compose naturally — directory params are processed first during recursive scanning, then file name params are appended.
+// No prefix: get-users.ts → /users
+await autoRouter({ dir: './controllers', prefix: '' })(app)
+```
 
-### Choosing flat files vs nested directories
+Independent calls are independent batches; see [Configuration forms and batching](#configuration-forms-and-batching).
 
-A route like `GET /api/users/:userId/posts/:postId/comments/:commentId` can be expressed two ways:
+### `staticAutoRouter(options) => (app) => Promise<void>`
 
-| Approach | File path | Verdict |
-|----------|-----------|---------|
-| Flat file | `get-users-[userId]-posts-[postId]-comments-[commentId].ts` | ❌ 60+ chars, unreadable |
-| Nested directories | `users/[userId]/posts/[postId]/comments/get-[commentId].ts` | ✅ Each segment is short and clear |
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `options` | `StaticAutoRouterOptions` | Yes | — | Route list and logging options; no directory is scanned |
 
-**Rule of thumb:**
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `routes` | `StaticRoute[]` | Yes | — | `{ method, path, handler }` entries, statically imported |
+| `logging` | `boolean` | No | `true` | Console output when no `onLog` is given |
+| `onLog` | `(level, message) => void` | No | — | Custom log sink |
 
-- **≤ 3 path segments** (method + 2 hyphens): flat file is fine — `get-[userId]-posts.ts`
-- **> 3 path segments**: use nested directories — `users/[userId]/posts/get-[id].ts`
-- **Resource hierarchies** naturally map to directories — `users/`, `posts/`, `comments/` are directory trees, not flat file name prefixes
+`StaticRoute` fields:
 
-### Route conversion rules (reference)
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `method` | `string` | Yes | HTTP method such as `'get'` or `'GET'`; uppercased during registration |
+| `path` | `string` | Yes | Full path in Express form, e.g. `'/api/users/:id'`. A path containing `[` or `]` is skipped with an error |
+| `handler` | `unknown` | Yes | Function or `createHandler` result; a plain `{ handler, meta, middlewares }` object is also accepted here, unlike strict `autoRouter` |
 
-The file name `routeName` (everything after `method-`) goes through three regex passes:
+**Returns** `(app: AppLike) => Promise<void>` — a plugin that sorts a copy of `routes` with the same comparator the scanner uses, then registers each entry.
 
-| Step | Pattern | Replaces | Effect |
-|------|---------|----------|--------|
-| 1 | `[param]` | `:param` | Bracket → colon prefix |
-| 2 | `-:` | `/:` | Dash-before-colon → slash-before-colon |
-| 3 | `:param-` | `:param/` | Colon-segment-before-dash → slash after |
+**Throws** — at factory call time for a removed auth option (`src/removed-auth.ts:32`); at plugin call time when `app` is missing (`src/static-router.ts:35`). Every per-route problem is logged and the route skipped (`src/static-router.ts:45`, `:60`, `:69`).
 
-**How this works in practice:**
+```ts
+import { staticAutoRouter } from '@chaeco/auto-router'
+import getUsers from './controllers/get-users'
+import getUserById from './controllers/get-[id]'
+import postLogin from './controllers/post-login'
 
-| Example `routeName` | Step 1 | Step 2 | Step 3 | Result |
-|---------------------|--------|--------|--------|--------|
-| `users` | `users` | `users` | `users` | `users` (no params, stays as-is) |
-| `user-info` | `user-info` | `user-info` | `user-info` | `user-info` (hyphen in static text, unchanged) |
+await staticAutoRouter({
+  routes: [
+    { method: 'get', path: '/api/users', handler: getUsers },
+    { method: 'get', path: '/api/:id', handler: getUserById },
+    { method: 'post', path: '/api/login', handler: postLogin },
+  ],
+  logging: false,
+})(app)
+// registration order: /api/users, /api/login, /api/:id  (literal segments first)
+```
+
+### `createHandler(handler, meta?, middlewares?) => RouteConfig`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `handler` | `RouteHandler<TCtx, TRes>` | Yes | — | `(ctx) => any`, or `(req, res) => any` when the second generic is not `void` |
+| `meta` | `TMeta & Pick<RouteMeta, 'description'>` | No | — | Metadata carried through to `app.$routes.all[i].meta`; `{}` normalizes to `undefined` |
+| `middlewares` | `RouteMiddleware<TCtx>[]` | No | — | `(ctx, next)` chain registered before the handler; `[]` normalizes to `undefined` |
+
+**Returns** `RouteConfig<TCtx, TRes, TMeta>` — `{ handler, meta?, middlewares?, __routeConfigBrand: true }`. The brand is what `isRouteConfig` checks and what strict mode accepts.
+
+**Throws** — nothing. Invalid arguments surface later: a non-function `handler` is rejected when the route is registered (`src/load-routes.ts:38`), and a non-function middleware is rejected by `createWorkerRouter` at request time (`src/worker-manifest.ts:130`).
+
+```ts
+import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from './middleware/require-admin'
+
+// controllers/get-products.ts
+export default createHandler(
+  async (ctx) => { ctx.res.body = { products: [] } },
+  { description: 'List products', tags: ['Catalog'] },
+)
+
+// controllers/post-products.ts
+export default createHandler(
+  async (ctx) => { ctx.res.body = await db.products.create(ctx.req.body) },
+  { description: 'Create a product' },
+  [requireAdmin],
+)
+```
+
+`RouteMeta` fields:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `description` | `string` | No | Human-readable description, read by doc generators |
+| `[key: string]` | `unknown` | No | Any custom field — `tags`, `roles`, `audit`; the router never reads it |
+
+`RouteMiddleware`:
+
+| Shape | Description |
+|---|---|
+| `(ctx: TCtx, next: () => Promise<any> \| any) => Promise<any> \| any` | Koa/Hoa-style middleware. Node passes it to the host unchanged; the Worker entry runs its own `(ctx, next)` chain |
+
+### `isRouteConfig(obj) => boolean`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `obj` | `unknown` | Yes | — | Value to test |
+
+**Returns** `boolean` — `true` only for an object with a function `handler` **and** `__routeConfigBrand === true`, i.e. a value produced by `createHandler` (`src/handler.ts:109`). A hand-written `{ handler }` object returns `false`.
+
+**Throws** — nothing.
+
+```ts
+import { createHandler, isRouteConfig } from '@chaeco/auto-router'
+
+const wrapped = createHandler(async (ctx) => { ctx.res.body = 'ok' })
+isRouteConfig(wrapped)                  // true
+isRouteConfig({ handler: () => 'ok' })  // false — no brand
+```
+
+### `createWorkerRouter(options) => { fetch }`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `options` | `WorkerRouterOptions` | Yes | — | Manifest routes plus not-found and error handlers |
+
+Subpath export: `import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'`.
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `routes` | `WorkerManifestRoute[]` | Yes | — | Declarations, usually the generated manifest; sorted and deduplicated at construction |
+| `onDuplicate` | `(kept, skipped) => void` | No | `console.warn` per skipped declaration | Called once per skipped duplicate at construction; throwing here rejects the whole manifest |
+| `notFound` | `(req, env, ctx) => Response \| Promise<Response>` | No | `new Response('Not Found', { status: 404 })` | Called when no declaration matches |
+| `onError` | `(err, req, env, ctx) => Response \| Promise<Response>` | No | `new Response('Internal Server Error', { status: 500 })` | Called for a non-function handler or middleware, a `next()` called twice, a JSON serialization failure, or a thrown handler error |
+
+`WorkerManifestRoute` fields:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pattern` | `string` | Yes | Express-form path such as `'/api/users/:id'` |
+| `method` | `string` | Yes | Uppercased during construction and compared with `req.method` |
+| `handler` | `unknown` | Yes | Function or `createHandler` result; unwrapped at construction |
+| `middlewares` | `RouteMiddleware<WorkerRouteContext>[]` | No | Extra chain; `createHandler` middlewares run first |
+
+`WorkerRouteContext` fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `req` | `Request` | Web Platform request |
+| `env` | `TEnv` | Worker bindings (KV, D1, secrets) |
+| `ctx` | `TCtx` | Execution context (`waitUntil`, `passThroughOnException`) |
+| `params` | `Record<string, string>` | Decoded path parameters, declared name preserved |
+| `res` | `{ status: number; headers: Record<string, string>; body: string \| ArrayBuffer \| ReadableStream \| null }` | Response builder, used when the chain produces no value |
+
+**Returns** `{ fetch: (req: Request, env: TEnv, ctx: TCtx) => Promise<Response> }`.
+
+**Throws** — nothing at construction unless your `onDuplicate` throws; request-time failures go to `onError` (`src/worker-manifest.ts:174`).
+
+```ts
+import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
+import { routes } from './worker-routes'
+
+interface Env { CACHE: KVNamespace; DATABASE_URL: string }
+
+const router = createWorkerRouter<Env>({
+  routes,
+  notFound: (req) => new Response(`Not Found: ${new URL(req.url).pathname}`, { status: 404 }),
+  onError: (err) => {
+    console.error('Request failed:', err)
+    return new Response('Internal Server Error', { status: 500 })
+  },
+})
+
+export default { fetch: router.fetch }
+```
+
+Response handling, checked in this order:
+
+| Step | Chain result | Response |
+|---|---|---|
+| 1 | `Response` instance | Returned untouched; `ctx.res` is not merged |
+| 2 | Any other non-`null`, non-`undefined` value | JSON body with the final `ctx.res.status` and `ctx.res.headers`, `Content-Type: application/json` unless you set it |
+| 3 | `undefined` or `null` | `ctx.res.body` with `ctx.res.status` and `ctx.res.headers` |
+
+## Behavior
+
+The entries share path rules, not framework middleware APIs. The router registers routes and never decides which of them are public or protected; authentication belongs to application middleware.
+
+### Entry-point contract
+
+| Behavior | Dynamic `autoRouter` | `staticAutoRouter` | `createWorkerRouter` |
+|---|---|---|---|
+| Installation | Discover files, import concurrently, then register in sorted order. A config array and its prefixes are **one batch**. | Sort one supplied array and register on the host. | Resolve and sort one manifest at construction. |
+| Matching | For overlapping paths in a batch, register the literal segment before the parameter at the first differing position. The host dispatches. | Same registration rule. Neither plugin reorders routes already on the host. | Same segment priority; case-sensitive literals, case-insensitive method names. Empty segments (including trailing or repeated slashes) affect neither matching nor identity. |
+| Parameters and duplicates | Keep parameter spelling. Same method plus shape: the first successful registration on the app wins; skips are reported through `onLog`. | Same, including across installs on the same app. The host decides slash and case matching. | First declaration wins, before handler validation. Both patterns are reported at construction; supply `onDuplicate(kept, skipped)` to collect or throw. |
+| Middleware and errors | Pass `...middlewares, handler` to the host. An invalid export is logged and skipped (a nullish default is a legacy silent skip); ignored files are never evaluated. | Same host call. An invalid handler is logged and skipped. A host rejection in either Node entry is reported without recording success. | `createHandler` middlewares run before manifest middleware. An invalid matched handler or middleware, and any unhandled execution error, go to `onError` (default 500); a miss goes to `notFound` (default 404). |
+| Metadata | After registration: author-supplied `app.$routes.all[i].meta`. The router never interprets it. | Same. | No registry and no request-time `meta`. Supply application middleware, or close over a policy when defining the handler. |
+
+**Host compatibility is capability-specific.** Tests use Hoa 0.4 plus `@hoajs/router` 0.3 on Node 20+ for real requests, nested `(ctx, next)` middleware, decoded `ctx.req.params` and host error propagation. Express 5 is tested with a plain `(req, res)` handler, `req.params` and native error handling. There is no translation to or from Express `(req, res, next)`, Koa router middleware, or Fastify hooks. Koa needs a router; other hosts or adapters must implement the registration signature they use. Workers expose `ctx.params` and are tested against the standard Fetch API, not every vendor runtime.
+
+**Registration boundary.** Await `autoRouter(options)(app)` or `staticAutoRouter(options)(app)` before serving or reading the registry. Independent installs keep host order: on a first-match host, an earlier `/items/:id` can still take a later `/items/featured`. Use one merged config when those paths must be sorted together.
+
+**Duplicate checks in CI.** `auto-router-build-manifest … --fail-on-duplicate` exits nonzero before writing output, naming both source files. Without the flag the CLI warns and keeps the first discovered candidate. It compares file names and shapes; it does not import controllers.
+
+### Controller discovery
+
+| Aspect | Behavior | Source |
+|---|---|---|
+| Traversal | Depth-first; sibling entries sorted with a byte comparison on the name, so filesystem enumeration order cannot change the result | `src/scan-controllers.ts:70`, `src/route-order.ts:7` |
+| Accepted extensions | `both` (the runtime default): `.ts` except `.d.ts`, plus `.js`. A `.d.ts` file is skipped without a log line | `src/scan-controllers.ts:44` |
+| Prefix join | `(prefix + routePath).replace(/\/+/g, '/')`, so a doubled slash from a prefix collision collapses | `src/scan-controllers.ts:171` |
+| Symlinks | A link is `stat`ed and treated as its target: a link to a directory is scanned, a link to a file is a route. A broken link is warned about and skipped | `src/scan-controllers.ts:77`, `:80` |
+| Symlink cycles | A target already on the current recursion path is skipped with `⚠️  Skip directory (scan failed): … symlink cycle`; two sibling aliases to one target both mount | `src/scan-controllers.ts:107`, `:116` |
+| Unreadable subdirectory | Warned about and skipped; the rest of the tree is still scanned | `src/scan-controllers.ts:118` |
+| Root directory unreadable | Logged once as `❌ Failed to scan directory: <absolute path>`; the plugin still resolves | `src/load-routes.ts:64` |
+| Directory named like a method | `controllers/get/` triggers `⚠️  Warning: Directory name "get" is an HTTP method keyword, consider renaming` and is scanned anyway | `src/scan-controllers.ts:93` |
+| Invalid file or directory name | Logged as `❌ Skip file: …` or `❌ Skip directory: …`; scanning continues | `src/scan-controllers.ts:126`, `:99` |
+
+### File-system routing rules
+
+The whole convention in one table. `prefix` is `/api` and `dir` is `./controllers` throughout.
+
+| Rule | Example path | Matched URL | Priority | Exception |
+|---|---|---|---|---|
+| A file named exactly `{method}.ts` uses the **directory path** as the route | `get.ts` | `GET /api` | Shape only | At the root the route is the prefix alone |
+| The same rule inside a directory | `admin/get.ts` | `GET /api/admin` | Shape only | — |
+| `{method}-{name}.ts` appends `/{name}` to the directory path | `get-users.ts` | `GET /api/users` | Shape only | `get-.ts` (empty name) is accepted and behaves like `get.ts` |
+| Nested directories build the path, one segment per directory | `users/[userId]/posts/get.ts` | `GET /api/users/:userId/posts` | Shape only | A directory segment must be static text or exactly one whole `[param]` |
+| `[param]` in the file name becomes `:param` | `get-[id].ts` | `GET /api/:id` | Parameter | The name is kept verbatim; only `[A-Za-z0-9_]` is allowed |
+| A `-` between a param and anything becomes `/` | `get-[userId]-posts.ts` | `GET /api/:userId/posts` | Parameter | A `-` inside static text stays literal: `get-user-info.ts` → `/api/user-info` |
+| Several params in one file name alternate with `-` | `get-[a]-[b]-[c].ts` | `GET /api/:a/:b/:c` | Parameter | Adjacent brackets without `-` are rejected: `get-[a][b].ts` |
+| A literal segment beats a parameter at the first differing position | `get-users.ts` + `get-[id].ts` | `/api/users` wins for `GET /api/users` | Literal first | The comparison is per segment from the left; later segments cannot outrank an earlier difference |
+| A shorter path beats a longer one when every shared segment ties | `get.ts` + `get-[id].ts` | `/api` is registered before `/api/:id` | Shorter first | Only reached when no literal-vs-parameter difference exists |
+| The method name breaks a remaining tie | `delete-[id].ts` + `get-[id].ts` | `DELETE /api/:id` registers before `GET /api/:id` | Method A→Z | Both are separate routes; with equal shapes the file order does not decide |
+| Any other tie keeps scan order | `get-[a].ts` + `get-[b].ts` | `/api/:a` and `/api/:b` — duplicate shapes | Scan order (file name A→Z) | The second one is a duplicate and is skipped |
+| Only `{method}` prefixes and method-only names are accepted | `get-users.ts` | `GET /api/users` | — | `users-get.ts`, `GET-users.ts` and `index.ts` are skipped with a logged error |
+| Prefix `''` registers without a prefix | `get-users.ts` | `GET /users` | Shape only | A prefix `'/'` collapses to the same result through the slash join |
+| Prefix array registers each route once per entry | `get-users.ts` with `prefix: ['/api', '/v1']` | `GET /api/users`, `GET /v1/users` | Shape only | Each prefix is its own expanded config in the same batch |
+
+There is **no** built-in rule for `_` or `__` prefixes, `index.ts`, or colocated helpers. Such files are ordinary controller candidates unless an `ignore` pattern removes them — see [Ignore rules](#ignore-rules). A file whose name does not start with a lowercase HTTP method is skipped with a logged error, so `helpers.ts` never becomes a route.
+
+### Parameter capture
+
+| Syntax | Example file | Matched URL | `ctx.params` | Boundary |
+|---|---|---|---|---|
+| One file-level param | `get-[id].ts` | `GET /api/:id` | Node: host-provided (`ctx.req.params` on Hoa); Worker: `{ id: '<decoded>' }` | Exactly one non-empty segment; an empty segment does not match in the Worker entry |
+| Param plus static tail | `get-[userId]-posts.ts` | `GET /api/:userId/posts` | `{ userId }` | The tail is a literal; a request without it does not match |
+| Two params | `get-[userId]-[postId].ts` | `GET /api/:userId/:postId` | `{ userId, postId }` | Segment count must match exactly |
+| Directory param | `users/[userId]/get.ts` | `GET /api/users/:userId` | `{ userId }` | The param must span the whole directory segment |
+| Param plus directory params | `users/[userId]/posts/get-[id].ts` | `GET /api/users/:userId/posts/:id` | `{ userId, id }` | Directory params come first, file params follow |
+| Casing | `get-[userId].ts` | `GET /api/:userId` | key is `userId`, not `userid` | The declared spelling reaches the handler untouched |
+| Percent-encoding | `get-[id].ts` with `GET /api/Jane%20Doe` | `GET /api/:id` | Worker: `{ id: 'Jane Doe' }` | The Worker entry decodes each value; a malformed sequence makes that candidate not match and the next one is tried |
+| Duplicate spellings | `get-[id].ts` + `get-[user_id].ts` | both `GET /api/:id` shape | first successful registration keeps its own name | Identity ignores parameter names — see [Duplicate routes](#duplicate-routes) |
+
+### Optional segments
+
+| Syntax | Example file | Matched URL | `ctx.params` | Boundary |
+|---|---|---|---|---|
+| none | none | — | — | **Not supported.** The file-name grammar has no optional marker (`src/parse-route.ts:14`), and both matchers compare whole segment counts (`src/route-order.ts:20`, `src/worker-manifest.ts:42`). `get-[id?].ts` fails parameter-name validation and is skipped (`src/parse-route.ts:23`); `[id?]/` as a directory fails `src/parse-route.ts:19`. Express-style `'/api/users/:id?'` can be declared in `staticAutoRouter` and is then interpreted by the host, never by this package |
+
+To express "with or without an optional trailing segment", declare two routes (`get-users.ts` and `GET /api/users/:id`) or a param route that tolerates a sentinel value.
+
+### Wildcards
+
+| Syntax | Example file | Matched URL | `ctx.params` | Boundary |
+|---|---|---|---|---|
+| none | none | — | — | **Not supported.** A `*` in a file name is not validated (`src/parse-route.ts:47` returns early when the name has no brackets) and passes through as a literal segment, so `get-*.ts` registers `/api/*`; the Hoa router decides what that means, while the Worker entry compares `*` literally against the request segment (`src/worker-manifest.ts:56`). Splat or catch-all behaviour must come from the host |
+
+### Route-name conversion
+
+A file name is split into the method and the route name (everything after `method-`). The route name is then converted with three ordered regex passes (`src/parse-route.ts:103`).
+
+| Step | Pattern | Replaced with | Effect |
+|---|---|---|---|
+| 1 | `\[([A-Za-z0-9_]+)\]` | `:$1` | Bracket token becomes a colon parameter |
+| 2 | `-:` | `/:` | Dash before a parameter becomes a segment break |
+| 3 | `:([A-Za-z0-9_]+)-` | `:$1/` | Parameter before a dash becomes a segment break |
+
+| Route name | After step 1 | After step 2 | After step 3 | Result |
+|---|---|---|---|---|
+| `users` | `users` | `users` | `users` | `users` |
+| `user-info` | `user-info` | `user-info` | `user-info` | `user-info` — static hyphen kept |
 | `[id]` | `:id` | `:id` | `:id` | `:id` |
 | `[userId]-posts` | `:userId-posts` | `:userId-posts` | `:userId/posts` | `:userId/posts` |
 | `users-[id]` | `users-:id` | `users/:id` | `users/:id` | `users/:id` |
 | `[a]-[b]` | `:a-:b` | `:a/:b` | `:a/:b` | `:a/:b` |
 | `[org]-settings-[key]` | `:org-settings-:key` | `:org/settings-:key` | `:org/settings/:key` | `:org/settings/:key` |
 
-**Key rule:** A `-` is only converted to `/` when it is adjacent to a dynamic parameter (`:`). Hyphens within purely static text (e.g., `user-info`, `my-api-v2`) are preserved as-is. You do **not** need to work around static hyphens.
+Step 2 must run before step 3: `[a]-[b]` clears the `-:` in step 2, so step 3 has nothing left to split. A `-` is converted only when a parameter is on one side; `my-api-v2.ts` keeps both hyphens.
 
-### Parameter name validation
+### Registration order and priority
 
-Parameter names must contain only **ASCII letters, digits, or underscores** (`[A-Za-z0-9_]`). Duplicate detection uses the HTTP method and path shape, not parameter names: `get-[id].ts` and `get-[user_id].ts` match the same URLs, so only the first successfully registered handler is kept. `post-[id].ts` is a different method and can coexist. Invalid names are skipped and logged:
+Candidates of one batch are sorted before any registration happens, so import completion order cannot influence it (`src/load-routes.ts:70`). The comparator lives in `src/route-order.ts`.
 
-| Invalid | Reason |
-|---------|--------|
-| `get-[].ts` | Empty parameter |
-| `get-[a][b].ts` | Adjacent params must be joined with `-` (use `get-[a]-[b].ts`) |
-| `get-[id.ts` / `get-id].ts` | Unpaired brackets |
-| `get-[user-id].ts` | Hyphen inside a param name (use `get-user-[id].ts` or `get-[userId].ts`) |
-| `get-[v1.2].ts` | Dot inside a param name |
-| `get-[用户名].ts` | Non-ASCII param name |
-| `get-users-.ts` / `get--users.ts` | Route name starts or ends with `-` (empty boundary segment) |
-| `GET-users.ts` | HTTP method prefix must be lowercase (rejected with a hint) |
+| Comparison step | Rule | Source |
+|---|---|---|
+| 1 | Walk the segments left to right. At the first position where one path has a parameter and the other has a literal, the literal path wins | `src/route-order.ts:22` |
+| 2 | Where both have parameters at that position, compare the **next** segment instead of the parameter names | `src/route-order.ts:27` |
+| 3 | Among shared literal positions, the first difference decides the order | `src/route-order.ts:28` |
+| 4 | If all shared segments tie, the shorter path comes first | `src/route-order.ts:30` |
+| 5 | If the paths are identical in shape, the uppercase method string decides (`DELETE` < `GET` < `PATCH` < `POST` < `PUT`) | `src/route-order.ts:42` |
+| 6 | Anything still equal keeps the incoming order — the scan order for `autoRouter`, the caller's order for `staticAutoRouter` | `src/route-order.ts:39` |
 
-Directory names follow the same rules, and a param must **span the whole segment** — `[userId]/` is valid, while `users[id]/` and `[a][b]/` are not.
+Worked example — file names on the left, resulting registration order on the right:
 
-> Note: `staticAutoRouter` `path` values should use Express-style `:param` directly (e.g. `'/api/users/:id'`). The file-name `[param]` syntax is a file-naming convention and does not apply to static route declarations.
+| Files in `./controllers` | Registered order |
+|---|---|
+| `get-users.ts` | 1. `GET /api/users` |
+| `get-users-[userId].ts` | 2. `GET /api/users/:userId` |
+| `get-[id].ts` | 3. `GET /api/:id` |
+| `get-[group]-settings.ts` | 4. `GET /api/:group/settings` |
 
----
+`GET /api/users/settings` matches both 2 and 4; the literal `users` at position 2 wins, so 2 handles it with `{ userId: 'settings' }`. `GET /api/teams/settings` matches only 4. This priority is a registration rule, not a matcher: a first-match host only benefits when the sorted list reaches it, which is why one merged config is the way to sort two directories together.
 
-## Export Methods
+### Duplicate routes
 
-### Method 1: Pure function
+| Entry | Identity key | Consequence | Source |
+|---|---|---|---|
+| Node (`autoRouter`, `staticAutoRouter`) | `routeDedupeKey(method, path)` — method uppercased, every `:param` replaced by `:`, so `GET /api/:id` and `GET /api/:userId` share `GET /api/:` | The first candidate the host accepts is recorded in `app.$registeredRoutes`; later candidates log `❌ Duplicate route: <KEY> — skipped` and are not imported twice | `src/route-order.ts:2`, `src/route-registration.ts:23` |
+| Node, failed registration | The key is only added after the host accepts the route | A throwing or rejecting host call leaves the key free, so the next same-shape candidate gets its turn; nothing is recorded for the failure | `src/route-registration.ts:44`, `:65` |
+| Node, cross-install | The same `app.$registeredRoutes` set is shared by every plugin installed on one app | A second `autoRouter` or `staticAutoRouter` call cannot register a shape that is already taken | `src/route-registration.ts:16` |
+| Worker manifest CLI | `workerRouteKey(method, segments)` — method uppercased, every colon-leading segment replaced by `:`, empty segments dropped | Warns `⚠️  Duplicate route skipped: <KEY> (first <file>, duplicate <file>)` and keeps the first sorted candidate; `--fail-on-duplicate` turns that into an error before the file is written | `src/route-order.ts:16`, `src/build-worker-manifest.ts:69` |
+| `createWorkerRouter` | The same `workerRouteKey` over the manifest | Keeps the first declaration, calls `onDuplicate(kept, skipped)` or warns; `method` and shape decide, so `/api/:id` and `/api/:slug` collide | `src/worker-manifest.ts:72` |
 
-The simplest form. No metadata and no guard — just a handler.
+Parameter names are not part of identity: `get-[id].ts` and `get-[user_id].ts` match the same URLs, so only the first registered handler is kept (`post-[id].ts` is a different method and can coexist).
 
-```typescript
-// controllers/get-users.ts
-export default async (ctx) => {
-  ctx.res.body = { users: [] }
-}
+### Export shapes and strict mode
+
+| Export shape | Example | `strict: true` (default) | `strict: false` |
+|---|---|---|---|
+| Plain function | `export default async (ctx) => { … }` | Accepted | Accepted |
+| `createHandler` result | `export default createHandler(fn, meta, middlewares)` | Accepted | Accepted |
+| Plain object with a `handler` function | `export default { handler: fn, meta }` | **Rejected** — `In strict mode, only functions or createHandler results are allowed` | Accepted with a warning |
+
+Additional rules that apply in both modes:
+
+| Rule | Message | Source |
+|---|---|---|
+| Only a default export is allowed | `File can only have default export, named exports are not allowed: <names>` | `src/load-routes.ts:32` |
+| A falsy default other than `null`/`undefined` is an error | `Default export is a falsy non-null value (0), expected a function or createHandler result` | `src/load-routes.ts:24` |
+| `null`/`undefined` default is skipped silently (legacy behavior) | no message | `src/load-routes.ts:22` |
+| An object without a function `handler` is an error | `Exported object must contain handler function` | `src/load-routes.ts:38` |
+| Any other type is an error | `Unsupported export type: number` | `src/load-routes.ts:43` |
+
+```ts
+// Strict mode (default): a plain object is rejected
+await autoRouter({ dir: './controllers', strict: true })(app)
+
+// Non-strict: accepted, with one warning per file
+await autoRouter({ dir: './controllers', strict: false })(app)
 ```
 
-### Method 2: createHandler wrapper
+### Route registry
 
-Use when you need per-route metadata (description, tags, custom fields).
+`app.$routes` is created on first registration (`src/route-registration.ts:15`):
 
-```typescript
-import { createHandler } from '@chaeco/auto-router'
-
-// Route metadata, carried through to app.$routes.all[i].meta
-export default createHandler(
-  async (ctx) => {
-    ctx.res.body = { success: true, data: { userId: ctx.currentUser?.id } }
-  },
-  { description: 'Get current user info', tags: ['Users'] }
-)
-
-// A second route with different metadata
-export default createHandler(
-  async (ctx) => {
-    ctx.res.body = { success: true }
-  },
-  { description: 'Health check', tags: ['Ops'] }
-)
+```ts
+app.$routes.all   // RouteInfo[] — every accepted route, in registration order
 ```
 
-The `meta` object accepts `description` and any custom `[key: string]: any` fields. Nothing in the router interprets them.
+| Field | Type | Description |
+|---|---|---|
+| `method` | `string` | Uppercase HTTP method |
+| `path` | `string` | Registered path, exactly as passed to the host |
+| `meta` | object \| `undefined` | The `meta` given to `createHandler`, verbatim |
 
-### Method 3: createHandler with route-level middlewares
+The registry records what was registered. It carries no access decision, so bind authorization to the matched route in middleware rather than to a registry read.
 
-`createHandler` accepts an optional third argument — a list of Koa/Hoa-style
-middlewares `(ctx, next) => ...` that run **before** the route handler. This is
-the slot for framework validation middleware like `@hoajs/zod`:
+#### OpenAPI / Swagger
 
-```typescript
-import { z, zodValidator } from '@hoajs/zod'
-import { createHandler } from '@chaeco/auto-router'
-
-const LoginSchema = z.object({
-  username: z.string().min(1, 'username is required'),
-  password: z.string().min(1, 'password is required'),
-})
-
-export default createHandler(
-  async (ctx) => {
-    // ctx.req.body is already validated & parsed by zodValidator
-    ctx.res.body = { success: true }
-  },
-  { description: 'User login' },
-  [zodValidator({ body: LoginSchema })]
-)
-```
-
-Node passes middleware to its host unchanged; Worker executes its own `(ctx, next)` chain. Reuse a middleware only where the context and signature agree.
-
-### Strict mode
-
-| Setting | Pure function | `createHandler()` | Plain `{ handler, meta }` |
-|---------|:---:|:---:|:---:|
-| `strict: true` (default) | ✅ | ✅ | ❌ Rejected |
-| `strict: false` | ✅ | ✅ | ⚠️ Accepted with warning |
-
-**Strict mode is on by default.** It enforces consistent export style across the codebase. Use non-strict mode only for gradual migration or backward compatibility.
-
-```typescript
-// Strict mode (default) — plain objects are rejected
-autoRouter({ dir: './controllers', strict: true })
-
-// Non-strict mode — plain objects accepted with a warning
-autoRouter({ dir: './controllers', strict: false })
-```
-
----
-
-## Authentication (application middleware)
-
-The router only registers routes. It has **no auth model**: no global default, no
-bulk pattern override, and no auth field on a registered route. Two things follow
-from that:
-
-- **`meta` is inert.** Whatever you pass to `createHandler` lands on
-  `app.$routes.all[i].meta` verbatim — descriptions, tags, roles, audit flags. An
-  absent or empty `meta` means "the author supplied no metadata".
-- **Enforcement is yours.** Guard routes with application middleware: globally with
-  `app.use(...)` before `await autoRouter(...)(app)`, or per route through
-  `createHandler`'s third argument.
-
-### Global guard
-
-Hoa (and Koa-style hosts) run middleware in registration order, and every route is
-itself a middleware, so a guard installed before `autoRouter()` runs first:
-
-```typescript
-app.use(async (ctx, next) => {
-  const session = await readSession(ctx.req.get('authorization'))
-  if (!session) {
-    ctx.res.status = 401
-    ctx.res.body = { error: 'Unauthorized' }
-    return
-  }
-  ctx.state.session = session
-  await next()
-})
-
-await autoRouter({ dir: './controllers', prefix: '/api' })(app)
-```
-
-### Per-route guard
-
-`createHandler(fn, meta, middlewares)` passes `middlewares` straight to
-`app[method](path, ...middlewares, handler)`, so only that route carries a guard:
-
-```typescript
-import { createHandler } from '@chaeco/auto-router'
-import { requireAdmin } from './middleware/require-admin'
-
-export default createHandler(
-  async (ctx) => {
-    ctx.res.body = await db.products.create(ctx.req.body)
-  },
-  { description: 'Create a product' },
-  [requireAdmin]
-)
-```
-
-### Choosing which routes are guarded
-
-Middleware sees a concrete request, not a discovered file. Match on
-`ctx.req.routePath` (set by the host router), on a path prefix, or on the
-directory you mounted — whatever fits your policy. Hosts with a different
-signature (Express, Fastify) attach their own middleware the same way:
-`app[method](path, ...middlewares, handler)`.
-
-### Migrating from router-level classification
-
-0.4.0 removed every auth option and auth field from the router. The
-[CHANGELOG](./CHANGELOG.md) lists the exact APIs and walks through the migration;
-in short: move the policy into middleware, then read `app.$routes.all` instead of
-the removed public/protected lists. Routes are sorted and registered exactly as
-before; only the classification is gone.
-
-Since 0.4.1 a config that still passes a removed auth option **throws at startup** rather than being silently ignored — a dropped guard must never look like a working one. Metadata that still sets `requiresAuth` only warns once, and the value stays as inert data.
-
----
-
-## Configuration
-
-### Single configuration
-
-```typescript
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    prefix: '/api',
-    logging: true,
-  })
-)
-```
-
-### Prefix array
-
-Register the same controllers under multiple prefixes — useful for API versioning or locale prefixes.
-
-```typescript
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    prefix: ['/api', '/v1', '/v2'],
-  })
-)
-
-// Each route file is registered 3 times:
-// get-users.ts → GET /api/users, GET /v1/users, GET /v2/users
-```
-
-### Merged configuration (array)
-
-Pass an array of config objects to `autoRouter()` to configure multiple directories in a single call. Each entry can have its own `dir`, `prefix`, `strict`, `logging`, `ignore`, and `onLog`.
-
-```typescript
-app.extend(
-  autoRouter([
-    {
-      dir: './controllers/admin',
-      prefix: '/api/admin',
-      strict: true,
-    },
-    {
-      dir: './controllers/public',
-      prefix: '/api/public',
-      ignore: ['^__'],
-    },
-    {
-      dir: './controllers/v2',
-      prefix: ['/api/v2', '/v2'],
-    },
-  ])
-)
-```
-
-### Multiple calls
-
-Alternatively, call `autoRouter` multiple times. Routes accumulate in `app.$routes` and duplicate detection works across all calls via `app.$registeredRoutes`.
-
-```typescript
-app.extend(autoRouter({ dir: './controllers/admin', prefix: '/api/admin' }))
-app.extend(autoRouter({ dir: './controllers/client', prefix: '/api/client' }))
-```
-
-### No prefix
-
-Pass `''` (empty string) to register routes without a prefix:
-
-```typescript
-autoRouter({ dir: './controllers', prefix: '' })
-// get-users.ts → GET /users
-// get-[id].ts  → GET /:id
-```
-
----
-
-## Route Registry
-
-After loading, `app.$routes` contains all registered route metadata:
-
-```typescript
-app.$routes.all             // RouteInfo[] — every registered route
-```
-
-`RouteInfo` contains `method`, `path`, and `meta` (the `RouteMeta` passed to `createHandler`, if any).
-
-The registry is a record of what was registered. It carries no access decision — bind authorization to the matched route in middleware, not to a registry read.
-
----
-
-## API Documentation Generation
-
-`app.$routes.all` provides a complete route manifest ideal for generating OpenAPI specs, Postman collections, or any other API documentation format. Iterate over the registry and map each `RouteInfo` to your target format.
-
-### OpenAPI / Swagger
-
-```typescript
-import { autoRouter } from '@chaeco/auto-router'
-
-app.extend(autoRouter({ dir: './controllers', prefix: '/api' }))
-
-// After app.listen() or await app.ready()
-const spec = {
-  openapi: '3.0.0',
-  info: { title: 'My API', version: '1.0.0' },
-  paths: {},
-}
+```ts
+const spec = { openapi: '3.0.0', info: { title: 'My API', version: '1.0.0' }, paths: {} }
 
 for (const route of app.$routes.all) {
-  const path = route.path.replace(/:/g, '{').replace(/\{([^}]+)\}/g, '{$1}')
-  if (!spec.paths[path]) spec.paths[path] = {}
-
-  const operation: Record<string, any> = {
+  const path = route.path.replace(/:([A-Za-z0-9_]+)/g, '{$1}')   // /api/:id → /api/{id}
+  spec.paths[path] ??= {}
+  const operation = {
     summary: route.meta?.description ?? route.path,
     responses: { default: { description: 'Default response' } },
   }
-  // Add `security` from your own metadata when the API needs it.
   if (route.meta?.tags) operation.tags = route.meta.tags
-
   spec.paths[path][route.method.toLowerCase()] = operation
 }
 ```
 
-### Postman Collection
+Earlier revisions of this file showed `route.path.replace(/:/g, '{').replace(/\{([^}]+)\}/g, '{$1}')`, which turns `/api/:id` into `/api/{id` — an unterminated brace. The single regex above is the working form.
 
-```typescript
+#### Postman collection
+
+```ts
 const collection = {
   info: { name: 'My API', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
   item: [],
@@ -560,259 +520,376 @@ for (const route of app.$routes.all) {
 }
 ```
 
-### Tags / Grouping
+#### Tags and grouping
 
-Add tags via `createHandler` meta for logical grouping in generated docs:
-
-```typescript
+```ts
 export default createHandler(
-  async (ctx) => { ctx.body = { users: [] } },
-  { description: 'List all users', tags: ['Users', 'CRUD'] }
+  async (ctx) => { ctx.res.body = { users: [] } },
+  { description: 'List all users', tags: ['Users', 'CRUD'] },
 )
 ```
 
----
+### Ignore rules
 
-## Type Safety
+`ignore` skips files and directories by matching their **basename** against regex patterns, before any name validation runs (`src/scan-controllers.ts:90`).
 
-The third type argument in `createHandler<Ctx, Res, Meta>` is optional. Inference preserves custom fields; pass an application interface to constrain policy values. `AppLike<Meta>`, `AppRoutesRegistry<Meta>` and `RouteInfo<Meta>` keep those types on reads without requiring a string index signature.
-
-`RouteHandler<TCtx, TRes>` is a conditional generic that adapts to your framework:
-
-### Single-context handlers (for example, Hoa)
-
-```typescript
-import { createHandler } from '@chaeco/auto-router'
-import type { RouteHandler } from '@chaeco/auto-router'
-
-type MyContext = { body: any; params: Record<string, string> }
-
-export default createHandler<MyContext>(
-  async (ctx) => {
-    ctx.body = { success: true }   // ctx is typed as MyContext
-  },
-  { description: 'Hoa context handler' }
-)
-```
-
-### Dual-parameter frameworks (Express)
-
-```typescript
-import type { Request, Response } from 'express'
-
-export default createHandler<Request, Response>(
-  async (req, res) => {
-    res.json({ success: true })    // req: Request, res: Response
-  },
-  { description: 'Express handler' }
-)
-```
-
-`RouteMeta` supports custom extensions:
-
-```typescript
-export default createHandler(
-  async (ctx) => { ... },
-  {
-    description: 'Get user profile',
-    description: 'Get user profile',
-    rateLimit: 100,            // custom field
-    roles: ['admin', 'user'],  // custom field
-  }
-)
-```
-
----
-
-## Logging
-
-### Default: all levels to console
-
-```typescript
-autoRouter({ dir: './controllers' })
-// info → console.log, warn → console.warn, error → console.error
-```
-
-### Custom log sink
-
-When `onLog` is provided, console output is fully replaced — your callback handles all log levels.
-
-```typescript
-autoRouter({
+```ts
+await autoRouter({
   dir: './controllers',
-  onLog: (level, message) => {
-    myLogger[level](message)
-  },
-})
+  ignore: [
+    '^__',                                   // shorthand: files AND directories
+    { pattern: '^_internal', type: 'dir' },  // directories only
+    { pattern: '-draft', type: 'file' },     // files only
+  ],
+})(app)
 ```
 
-### Silent mode
+| Pattern form | Type | Applies to | Notes |
+|---|---|---|---|
+| `'^__'` | `string` | both | Compiled with `new RegExp(pattern)`; an invalid source throws at factory call time |
+| `/^__/` | `RegExp` | both | Used as given; a `/g` or `/y` flag is reset before each test, so results cannot alternate |
+| `{ pattern, type }` | `IgnorePatternEntry` | `'file'`, `'dir'` or `'both'` | `type` defaults to `'both'`; any other value throws |
 
-```typescript
-autoRouter({ dir: './controllers', logging: false })
-// No console output (info, warn, and error are all suppressed)
+```text
+controllers/
+  get-users.ts        → GET /api/users
+  __helpers.ts        → ignored (matches ^__)
+  __internal/
+    get-secret.ts     → ignored — the directory matches ^__, the whole subtree is skipped
+  users/
+    __draft/
+      post-draft.ts   → ignored — the directory matches ^__ at any depth
 ```
 
-### Silent but capture errors
+| Property | Behavior | Source |
+|---|---|---|
+| Match target | The entry basename — for a file, the full name including method prefix and extension, so `-draft` matches `get-draft.ts` while `^draft` does not | `src/ignore.ts:85` |
+| Scope | `type` decides whether a pattern is tested against files, directories or both; a matched directory is skipped whole, with no recursion | `src/scan-controllers.ts:90` |
+| Timing | Before validation and before import, so an ignored file produces no "Skip file" error and is never evaluated | `src/scan-controllers.ts:90` |
+| Compilation | Once per config, shared by every prefix that config expands into | `src/auto-router.ts:68` |
+| CLI | `--ignore <regex>` is repeatable and always applies to files and directories; a structured entry that is not `type: 'both'` cannot be expressed there, so the regenerated hint keeps only the plain ones | `src/build-worker-manifest.ts:35`, `:119` |
 
-```typescript
-autoRouter({
+Invalid input throws when the plugin is created, not on scan:
+
+```ts
+autoRouter({ dir: './controllers', ignore: ['['] })
+// Error: Invalid ignore pattern at index 0 ("["): Unterminated character class
+
+autoRouter({ dir: './controllers', ignore: [{ pattern: '^__', type: 'folder' }] })
+// Error: Invalid ignore type at index 0 ("folder") — expected "file", "dir" or "both"
+```
+
+### Logging
+
+| Level | Default sink | Example message |
+|---|---|---|
+| `info` | `console.log` | `🔄 Scanning controller directory: ./controllers`, `✅ GET /api/users`, `📋 Registered routes:`, `   Total: 3` |
+| `warn` | `console.warn` | `⚠️  No routes registered!`, `⚠️  Warning: Directory name "get" is an HTTP method keyword, consider renaming` |
+| `error` | `console.error` | `❌ Skip file: <path>`, `❌ Duplicate route: GET /api/: — skipped`, `❌ Failed to load route: <path>` |
+
+| Configuration | Effect | Source |
+|---|---|---|
+| `logging: true` (default) | All three levels go to the console | `src/route-registration.ts:19` |
+| `logging: false` | Console output is suppressed entirely | same |
+| `onLog: (level, message) => void` | The callback replaces the console sink for every level, whether or not `logging` is set | same |
+| `logging: false` with `onLog` | Only your callback runs — the way to capture errors while staying quiet | same |
+
+```ts
+await autoRouter({
   dir: './controllers',
   logging: false,
   onLog: (level, message) => {
     if (level === 'error') errorTracker.capture(message)
   },
-})
+})(app)
 ```
 
----
+### Validation rules
 
-## Ignore
-
-Skip files or folders during scanning by matching their **name** against regex patterns — useful for excluding helpers, draft controllers, or `__`-prefixed scaffolding from being treated as routes.
-
-```typescript
-autoRouter({
-  dir: './controllers',
-  ignore: ['^__'], // ignore any file OR folder whose name starts with `__`
-})
-```
-
-Patterns accept regex strings, `RegExp` instances, or `{ pattern, type }` objects, and match against each entry's **basename**. By default a pattern applies to **both** files and folders; scope it with `type`:
-
-```typescript
-ignore: [
-  '^__',                                      // shorthand — files AND folders
-  { pattern: '^_internal', type: 'dir' },     // folders only
-  { pattern: '-draft', type: 'file' },        // files only
-]
-```
-
-`type` accepts `'file' | 'dir' | 'both'` (default `'both'`). Because `^__` matches the folder name itself, `__`-prefixed folders are skipped **at any depth** — a matched folder is skipped whole, contents included. File patterns match the **full file name** — method prefix and extension included — so `get-draft.ts` matches `-draft`, not `^draft`.
-
-```
-controllers/
-  get-users.ts        → GET /api/users
-  __helpers.ts        → ignored (matches ^__)
-  __internal/
-    get-secret.ts     → ignored — folder matches ^__, subtree skipped
-  users/
-    __draft/
-      post-draft.ts   → ignored — folder matches ^__ at any depth
-```
-
-Ignored entries are skipped **before** validation, so they never produce "Skip file" errors. An invalid regex or `type` throws at plugin creation:
-
-```typescript
-autoRouter({ dir: './controllers', ignore: ['['] })
-// ❌ Error: Invalid ignore pattern at index 0 ("["): Unterminated character class
-autoRouter({ dir: './controllers', ignore: [{ pattern: '^__', type: 'folder' }] })
-// ❌ Error: Invalid ignore type at index 0 ("folder"): expected "file", "dir" or "both"
-```
-
-> The `auto-router-build-manifest` CLI supports a repeatable `--ignore <regex>` flag (always applies to files and folders) for Cloudflare Workers manifests.
-
----
-
-## Validation Rules
-
-The auto-router validates every file during scanning and **skips** invalid files (logging an error) without aborting. The remaining files in the directory continue to be scanned.
+Every rule below is checked while scanning. A violation is logged and that entry skipped; scanning continues (`src/scan-controllers.ts:127`).
 
 | Rule | Valid | Invalid |
-|------|-------|---------|
-| File name starts with HTTP method | `get-users.ts` | `users-get.ts` |
-| Bracket syntax for params | `[userId]` | `:userId` |
+|---|---|---|
+| File name starts with a lowercase HTTP method | `get-users.ts` | `users-get.ts`, `GET-users.ts` |
+| Parameters use brackets | `[userId]` | `:userId` as documented syntax — though see the exceptions table below |
 | No empty brackets | `[id]` | `[]` |
-| Only default export | `export default async ...` | `export const foo = 1` + default |
-| Export is a function or `createHandler()` result | `async (ctx) => {}` | `export default 42` |
-| Directory names not HTTP methods | `controllers/users/` | `controllers/get/` ⚠️ |
-| No duplicate routes across instances | — | Two files mapping to `GET /api/users` |
-| `.d.ts` files ignored | — | `types.d.ts` is silently skipped |
+| Parameter names are ASCII word characters | `[user_id]` | `[user-id]`, `[v1.2]`, `[用户名]` |
+| Params and static text alternate, joined by `-` | `[a]-[b]` | `[a][b]` |
+| No leading or trailing `-` in the route name | `users-[id]` | `get-users-.ts`, `get--users.ts` |
+| Directory params span the whole segment | `[userId]/` | `users[id]/`, `[a][b]/` |
+| Only a default export | `export default async …` | `export const foo = 1` next to a default export |
+| Export is a function or a `createHandler` result | `async (ctx) => {}` | `export default 42` |
+| Directory names are not HTTP methods | `controllers/users/` | `controllers/get/` — warning only, still scanned |
+| No duplicate method plus shape | — | Two files mapping to `GET /api/users` |
+| `.d.ts` files are never routes | — | `types.d.ts` is skipped without a message |
+| Non-method files are never routes | `get-users.ts` | `helpers.ts` is skipped as an invalid file name |
 
----
+Known exceptions, verified against `src/`:
 
-## Best Practices
+| Input | Result | Source |
+|---|---|---|
+| `get-.ts` | Accepted; behaves exactly like `get.ts` (the empty route name skips validation) | `src/validation.ts:53`, `src/scan-controllers.ts:133` |
+| `get-:id.ts` | Accepted; `:` is not validated, so the path is `/api/:id` — the host then treats it as a parameter. Needs a filesystem that allows `:` in a name; Windows rejects the file | `src/parse-route.ts:47` |
+| `get-*.ts` | Accepted; `*` becomes a literal segment `/api/*`. Needs a filesystem that allows `*` in a name; Windows rejects the file | same |
+| `get-.js` inside a directory that has an `index.js` | `index.js` is skipped as an invalid file name; no directory-index rule exists | `src/validation.ts:49` |
+| A file with a nullish default export | Skipped silently, no error | `src/load-routes.ts:22` |
 
-### Do ✅
+### Authentication is application middleware
 
-- Use **nested directories** for resource hierarchies — `users/[userId]/posts/get.ts` instead of `get-users-[userId]-posts.ts`
-- Use **`[dirName]` dynamic directories** for parent resource params — keeps file names short
-- Use **`createHandler()`** when a route needs metadata or its own middleware
-- Keep **access rules in middleware** — global `app.use()` for a default, `createHandler`'s third argument for a single route
-- Keep **handler logic thin** — delegate to service layers
-- Use **`strict: true`** (the default) — enforces consistent export style
+The router only registers routes. It has no auth model: no global default, no bulk pattern override, and no auth field on a registered route.
 
-### Don't ❌
+| Consequence | Detail |
+|---|---|
+| `meta` is inert | Whatever you pass to `createHandler` lands on `app.$routes.all[i].meta` verbatim — descriptions, tags, roles, audit flags. An absent or empty `meta` means the author supplied none |
+| Enforcement is yours | Guard routes with application middleware: globally with `app.use(...)` before `await autoRouter(...)(app)`, or per route through `createHandler`'s third argument |
 
-- **Don't** flatten deep resource trees into long file names — 3+ hyphens → use directories
-- **Don't** put complex logic in route files — they're entry points, not business logic
-- **Don't** mix export styles in the same directory — pick one and use `strict: true`
-- **Don't** forget to update your middleware's path rules when restructuring controllers
-- **Don't** create controller files outside the configured `dir` — they won't be scanned
+#### Global guard
 
----
+Hoa (and Koa-style hosts) run middleware in registration order, and every route is itself a middleware, so a guard installed before `autoRouter()` runs first:
 
-## Runtimes Without Filesystem Access
+```ts
+app.use(async (ctx, next) => {
+  const session = await readSession(ctx.req.get('authorization'))
+  if (!session) {
+    ctx.res.status = 401
+    ctx.res.body = { error: 'Unauthorized' }
+    return
+  }
+  ctx.state.session = session
+  await next()
+})
 
-The standard `autoRouter` relies on `fs` + dynamic `import()`, which are unavailable in edge runtimes (Cloudflare Workers, Deno Deploy, etc.) and bundled Node.js apps. Two solutions are available:
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
+```
 
-### staticAutoRouter
+#### Per-route guard
 
-Manually import handlers and declare routes as data — works in any bundler.
+`createHandler(fn, meta, middlewares)` passes `middlewares` straight to `app[method](path, ...middlewares, handler)`, so only that route carries a guard:
 
-```typescript
+```ts
+import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from './middleware/require-admin'
+
+export default createHandler(
+  async (ctx) => { ctx.res.body = await db.products.create(ctx.req.body) },
+  { description: 'Create a product' },
+  [requireAdmin],
+)
+```
+
+#### Choosing which routes are guarded
+
+Middleware sees a concrete request, not a discovered file. Match on `ctx.req.routePath` (set by the host router), on a path prefix, or on the directory you mounted. Hosts with a different signature (Express, Fastify) attach their own middleware the same way: `app[method](path, ...middlewares, handler)`.
+
+#### Migrating from router-level classification
+
+0.4.0 removed every auth option and auth field from the router; the [CHANGELOG](./CHANGELOG.md) lists the exact APIs and the migration. In short: move the policy into middleware, then read `app.$routes.all` instead of the removed public/protected lists. Routes are sorted and registered exactly as before.
+
+| Removed in 0.4.0 | Replacement |
+|---|---|
+| `defaultRequiresAuth`, `forcePublic`, `forceProtected` | Install a guard with `app.use(...)` before registering, or pass middleware to `createHandler` |
+| `meta.requiresAuth` and the `Pick<RouteMeta, 'requiresAuth'>` types | Declare your own field, e.g. `{ access: 'member' }`, and read it from the registry |
+| `app.$routes.publicRoutes` / `protectedRoutes` | Filter `app.$routes.all` by your own metadata |
+
+Since 0.4.1 a config that still passes a removed auth option throws at startup instead of being silently ignored, so a dropped guard cannot look like a working one. Metadata that still sets `requiresAuth` warns once per process; the value stays as inert data (`src/removed-auth.ts`).
+
+### Parameter and body validation in handlers
+
+The package does not validate request data. Every path parameter is a string, and the body is whatever the host parsed.
+
+| Input | Where it comes from | Guidance |
+|---|---|---|
+| Path parameters | Host (`ctx.req.params` on Hoa) or `ctx.params` on Workers | Check presence and range inside the handler |
+| Request body | Host parsing, e.g. `ctx.req.body` | Validate shape before use, or install validation middleware |
+
+```ts
+// controllers/users/[userId]/posts/get-[id].ts
+export default createHandler(async (ctx: any) => {
+  const { userId, id } = ctx.req.params
+
+  const userIdNum = Number(userId)
+  const postIdNum = Number(id)
+  if (!Number.isInteger(userIdNum) || !Number.isInteger(postIdNum) || userIdNum <= 0 || postIdNum <= 0) {
+    ctx.res.status = 400
+    ctx.res.body = { error: 'Invalid parameter format', details: 'must be positive integers' }
+    return
+  }
+  ctx.res.body = { userId: userIdNum, postId: postIdNum }
+})
+```
+
+```ts
+// Body validation with zod inside the handler
+import { z } from 'zod'
+
+const PostSchema = z.object({
+  title: z.string().min(1).max(200),
+  content: z.string().optional(),
+})
+
+export default createHandler(async (ctx: any) => {
+  const result = PostSchema.safeParse(ctx.req?.body ?? {})
+  if (!result.success) {
+    ctx.res.status = 400
+    ctx.res.body = { error: 'Validation failed', details: result.error.flatten() }
+    return
+  }
+  ctx.res.body = result.data
+})
+```
+
+```ts
+// Validation as route-level middleware (@hoajs/zod), run before the handler
+import { z, zodValidator } from '@hoajs/zod'
+import { createHandler } from '@chaeco/auto-router'
+
+const LoginSchema = z.object({
+  username: z.string().min(1, 'username is required'),
+  otp: z.string().length(6, 'otp must be 6 digits'),
+})
+
+export default createHandler(
+  async (ctx: any) => {
+    ctx.res.body = { success: true, username: ctx.req.body.username }
+  },
+  { description: 'User login' },
+  [zodValidator({ body: LoginSchema })],
+)
+```
+
+### Type safety
+
+`createHandler<TCtx, TRes, TMeta>` has three optional generics: the context, the response object (leave it `void` for a single-argument handler), and the metadata type.
+
+| Generic | Default | Effect |
+|---|---|---|
+| `TCtx` | `any` | Type of the first handler argument |
+| `TRes` | `void` | When it is not `void`, the handler takes `(req, res)` instead of `(ctx)` |
+| `TMeta` | `RouteMeta` | Metadata type; inference keeps custom fields, and `AppLike<Meta>`, `AppRoutesRegistry<Meta>` and `RouteInfo<Meta>` preserve them on reads without requiring an index signature |
+
+```ts
+// Single-context handler (Hoa)
+type MyContext = { body: unknown; params: Record<string, string> }
+
+export default createHandler<MyContext>(
+  async (ctx) => { ctx.body = { success: true } },
+  { description: 'Hoa context handler' },
+)
+```
+
+```ts
+// Dual-parameter handler (Express)
+import type { Request, Response } from 'express'
+
+export default createHandler<Request, Response>(
+  async (req, res) => { res.json({ success: true }) },
+  { description: 'Express handler' },
+)
+```
+
+```ts
+// Custom metadata fields survive into app.$routes.all[i].meta
+export default createHandler(
+  async (ctx) => { ctx.res.body = { ok: true } },
+  { description: 'Get user profile', rateLimit: 100, roles: ['admin', 'user'] },
+)
+```
+
+`RouteHandler<TCtx, TRes>` is a conditional type: `(ctx) => any` when `TRes` is `void`, `(req, res) => any` otherwise.
+
+### Runtimes without filesystem access
+
+`autoRouter` needs `fs` plus dynamic `import()`, which edge runtimes and some bundled builds do not provide. Two entries cover that.
+
+#### staticAutoRouter
+
+Import handlers yourself and declare the routes as data; any bundler can follow it.
+
+```ts
 import { staticAutoRouter } from '@chaeco/auto-router'
-
-// Static imports — works in any bundler (esbuild, webpack, rolldown, etc.)
 import getUsers from './controllers/get-users'
 import getUserById from './controllers/get-[id]'
 import postLogin from './controllers/post-login'
 
-app.extend(
-  staticAutoRouter({
-    routes: [
-      { method: 'get',  path: '/api/users',  handler: getUsers },
-      { method: 'get',  path: '/api/:id',    handler: getUserById },
-      { method: 'post', path: '/api/login',  handler: postLogin },
-    ],
-    logging: false,
-  })
-)
+await staticAutoRouter({
+  routes: [
+    { method: 'get', path: '/api/users', handler: getUsers },
+    { method: 'get', path: '/api/:id', handler: getUserById },
+    { method: 'post', path: '/api/login', handler: postLogin },
+  ],
+  logging: false,
+})(app)
 ```
 
-`staticAutoRouter` supports the same options as `autoRouter` minus scanning: `logging` and `onLog`. Route validation (duplicate detection, registry population) works identically.
+It keeps `logging` and `onLog`; route validation, duplicate detection and registry population behave as they do for `autoRouter`. Paths must be written in Express form — a bracketed `'/api/[id]'` is rejected with `use Express-style :param` (`src/static-router.ts:52`).
+
+#### Why not `staticAutoRouter` for Workers
+
+`staticAutoRouter` targets framework middleware hosts, which register through `app.get(path, handler)`. Workers expose `fetch(request, env, ctx)` from the Web Platform standard — no middleware stack, no `app` object. `createWorkerRouter` matches that signature.
+
+### Build-time manifest CLI
+
+Signature: `auto-router-build-manifest <controllersDir> <outputFile> [options]`. Build-time generator for the Worker manifest (`bin`: `auto-router-build-manifest`, `src/build-worker-manifest.ts`).
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `<controllersDir>` | `string` (positional) | Yes | — | Directory to scan with the same scanner the runtime plugin uses |
+| `<outputFile>` | `string` (positional) | Yes | — | Manifest path; parent directories are created |
+| `--prefix` | `string` | No | `'/api'` | Prefix prepended to every discovered path; a trailing slash is stripped |
+| `--ext` | `string` | No | `'ts'` | File extension to accept; see the extension table below |
+| `--ignore` | `string` | No | — | Repeatable basename regex, always applied to files and directories |
+| `--fail-on-duplicate` | flag | No | off | Throw before writing output when two files share a method and path shape |
+
+| `--ext` value | Files accepted | Source |
+|---|---|---|
+| `ts` (default) | `*.ts` except `*.d.ts` | `src/scan-controllers.ts:44` |
+| `js` | `*.js` | same |
+| any other string | `*.<value>` except `*.d.ts` | same |
+| `both` | `*.ts` except `*.d.ts`, plus `*.js` — the runtime plugin's default, not the CLI default | `src/scan-controllers.ts:45`, `src/scan-controllers.ts:157` |
+
+**Returns** — writes a TypeScript file and prints `✅ Generated: <absolute path>`.
+
+**Throws** — `Duplicate route: <KEY> (first <file>, duplicate <file>)` with `--fail-on-duplicate`, `Failed to scan directory: <message>` for a bad directory, `--ignore requires a regex pattern` for a missing value, and the usage line when fewer than two positionals are given. Each failure prints `❌ Error: …` and exits with status 1 (`src/build-worker-manifest.ts:122`, `:132`, `:151`, `:160`).
+
+```bash
+npx auto-router-build-manifest ./controllers ./worker-routes.ts --prefix /api
+cat ./worker-routes.ts
+```
+
+```ts
+// AUTO-GENERATED by @chaeco/auto-router build-worker-manifest
+// Do not edit manually.
+// Regenerate: npx auto-router-build-manifest ./controllers ./worker-routes.ts --prefix /api
+
+import type { WorkerManifestRoute } from '@chaeco/auto-router/worker-manifest'
+import handler_get_users from "./controllers/get-users"
+import handler_post_login from "./controllers/post-login"
+import handler_get_id from "./controllers/get-[id]"
+
+export const routes: WorkerManifestRoute[] = [
+  { pattern: "/api/login", method: "POST", handler: handler_post_login },
+  { pattern: "/api/users", method: "GET", handler: handler_get_users },
+  { pattern: "/api/:id", method: "GET", handler: handler_get_id },
+]
+```
+
+Entries are emitted in the same sorted order the runtime uses, the import alias is the file path with every non-alphanumeric character replaced by `_`, and each import is written without an extension so a bundler can resolve it.
 
 ### Cloudflare Workers
 
-Cloudflare Workers require a different approach: they use the Web Platform `fetch(request, env, ctx)` signature rather than framework middleware. Use the **build-time CLI** + **`createWorkerRouter`** for Workers.
+Cloudflare Workers use the `fetch(request, env, ctx)` signature rather than framework middleware, so the route list is generated at build time and consumed by `createWorkerRouter`.
 
-#### Step 1: Generate the manifest at build time
-
-The CLI scans your controllers directory and generates a static TypeScript file with imports + route definitions:
+#### Step 1: generate the manifest at build time
 
 ```bash
 npx auto-router-build-manifest ./controllers ./worker-routes.ts --prefix /api
 ```
 
-This produces `worker-routes.ts`:
+This scans the directory with the same scanner the Node plugin uses and writes imports plus route entries; see [the CLI contract](#build-time-manifest-cli) for options and exit codes.
 
-```typescript
-// AUTO-GENERATED by @chaeco/auto-router build-manifest
-import type { WorkerManifestRoute } from '@chaeco/auto-router/worker-manifest'
-import handler_get_users from './controllers/get-users'
-import handler_get_id from './controllers/get-[id]'
-import handler_post_login from './controllers/post-login'
+#### Step 2: use `createWorkerRouter` in the Worker
 
-export const routes: WorkerManifestRoute[] = [
-  { pattern: '/api/:id', method: 'GET', handler: handler_get_id },
-  { pattern: '/api/login', method: 'POST', handler: handler_post_login },
-  { pattern: '/api/users', method: 'GET', handler: handler_get_users },
-]
-```
-
-#### Step 2: Use `createWorkerRouter` in your Worker
-
-```typescript
+```ts
 import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
 import { routes } from './worker-routes'
 
@@ -823,129 +900,45 @@ interface Env {
 
 const router = createWorkerRouter<Env>({
   routes,
-  notFound: (req, env, ctx) => new Response('Not Found', { status: 404 }),
-  onError: (err, req, env, ctx) => {
+  notFound: () => new Response('Not Found', { status: 404 }),
+  onError: (err) => {
     console.error('Handler error:', err)
     return new Response('Internal Server Error', { status: 500 })
-  }
+  },
 })
 
-export default {
-  fetch: router.fetch
-}
+export default { fetch: router.fetch }
 ```
 
-#### Handler signature for Workers
+#### Handler signature
 
-Workers handlers receive a single `WorkerRouteContext` parameter (not `req, res` like Express):
+A Worker handler receives one `WorkerRouteContext`, not `(req, res)`:
 
-```typescript
+```ts
 import type { WorkerRouteContext } from '@chaeco/auto-router/worker-manifest'
 
-// controllers/get-users.ts
-export default async (ctx: WorkerRouteContext<Env>) => {
-  const users = await ctx.env.KV.get('users')
-  return { users: JSON.parse(users || '[]') }
-}
-
-// controllers/get-[id].ts
 export default async (ctx: WorkerRouteContext<Env>) => {
   const { id } = ctx.params
-  return { id, user: await fetchUser(id) }
+  return { id, user: await fetchUser(id) }        // plain object → JSON response
 }
 
-// controllers/post-login.ts
 export default async (ctx: WorkerRouteContext<Env>) => {
-  const body = await ctx.req.json()
-  const token = await createToken(body.email, ctx.env.DATABASE_URL)
+  const token = ctx.req.headers.get('Authorization')
   return new Response(JSON.stringify({ token }), {
     status: 200,
-    headers: { 'Content-Type': 'application/json' }
+    headers: { 'Content-Type': 'application/json' },
   })
 }
 ```
 
-**Context shape:**
-
-```typescript
-interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
-  req: Request                          // Web Platform Request
-  env: TEnv                             // Worker environment bindings (KV, D1, secrets)
-  ctx: TCtx                             // ExecutionContext (waitUntil, passThroughOnException)
-  params: Record<string, string>        // Route parameters (:id, :userId, etc.) — case preserved
-  res: {                                // Response builder (body used for nullish result)
-    status: number
-    headers: Record<string, string>
-    body: string | ArrayBuffer | ReadableStream | null
-  }
-}
-```
-
-**Middleware results:** Call `next()` at most once per layer and await or return it. A second call rejects without repeating downstream work. Not calling it short-circuits. Awaiting without returning forwards the downstream result; an explicit return wins (including `false` or `0`). A `Response` is used intact, without merging `ctx.res`. Other non-null values use the final status and headers with a JSON body. Explicit `null`, or a whole chain with no value, selects the final `ctx.res` including its body.
-
-**Response handling:**
-
-Handlers can return data in three ways (checked in order):
-
-1. **Return a `Response` directly** → used as-is
-2. **Return any non-null/undefined value** → auto-serialized as JSON
-3. **Return `undefined`** → `ctx.res` builder is serialized
-
-```typescript
-// Option 1: Direct Response (full control)
-export default async (ctx) => {
-  return new Response('Hello', { status: 200, headers: { 'X-Custom': 'value' } })
-}
-
-// Option 2: Return plain object (auto JSON)
-export default async (ctx) => {
-  return { users: ['Alice', 'Bob'] }  // → JSON response with Content-Type: application/json
-}
-
-// Option 3: Mutate ctx.res (low-level)
-export default async (ctx) => {
-  ctx.res.status = 201
-  ctx.res.headers['X-Custom'] = 'value'
-  ctx.res.body = 'Created'
-  // returning undefined triggers ctx.res serialization
-}
-```
-
-#### CLI options
-
-```bash
-npx auto-router-build-manifest <controllersDir> <outputFile> [options]
-```
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `--prefix` | `/api` | Route prefix |
-| `--ext` | `ts` | File extension to scan (`ts` or `js`) |
-| `--ignore` | — | Repeatable basename regex for files/directories |
-| `--fail-on-duplicate` | off | Reject duplicate shapes before writing output |
-
-**Examples:**
-
-```bash
-# Default: scan .ts files, prefix /api
-npx auto-router-build-manifest ./controllers ./worker-routes.ts
-
-# Custom prefix
-npx auto-router-build-manifest ./controllers ./routes.ts --prefix /v1
-
-# Scan .js files instead of .ts
-npx auto-router-build-manifest ./controllers ./routes.js --prefix /api --ext js
-```
+**Middleware results.** Call `next()` at most once per layer and await or return it; a second call rejects without repeating downstream work. Not calling it short-circuits the chain. Awaiting without returning forwards the downstream result, while an explicit return wins (including `false` or `0`). A `Response` is used intact, without merging `ctx.res`. Other non-null values use the final status and headers with a JSON body. An explicit `null`, or a chain that produces no value, selects the final `ctx.res` including its body.
 
 #### Auth in Workers
 
-`createWorkerRouter` has no auth model at all: no global default, no pattern override. Like the Node entry, it only routes — handlers receive `env` with secrets/KV/D1, so access control belongs in application code (inside the handler or a wrapping middleware):
+`createWorkerRouter` has no auth model. Handlers receive `env` with secrets, KV and D1, so access control belongs in application code — inside the handler or in a wrapping function:
 
-```typescript
-// Wrapper pattern for auth
-function requireAuth<TEnv>(
-  handler: (ctx: WorkerRouteContext<TEnv>) => Promise<any>
-) {
+```ts
+function requireAuth<TEnv>(handler: (ctx: WorkerRouteContext<TEnv>) => Promise<unknown>) {
   return async (ctx: WorkerRouteContext<TEnv>) => {
     const token = ctx.req.headers.get('Authorization')?.replace('Bearer ', '')
     if (!token || !(await verifyToken(token, ctx.env))) {
@@ -955,29 +948,20 @@ function requireAuth<TEnv>(
   }
 }
 
-// Usage
-export default requireAuth(async (ctx) => {
-  return { secret: 'data' }
-})
+export default requireAuth(async (ctx) => ({ secret: 'data' }))
 ```
-
-#### Why not `staticAutoRouter` for Workers?
-
-`staticAutoRouter` is designed for **framework middleware** (Hono, Koa, Express) which use `app.get(path, handler)` registration. Workers use the **`fetch(req, env, ctx)` signature** defined by the Web Platform standard — no middleware stack, no `app` object. `createWorkerRouter` matches this signature and provides zero-dependency routing optimized for Workers' execution model.
 
 #### Performance characteristics
 
-Matching scans routes linearly. See the [reproducible baseline](docs/benchmarks.md) for Node discovery/registration and Worker first/last/miss dispatch; route count alone is not a latency budget.
+Matching scans the sorted manifest linearly, and the first match does not traverse the remaining declarations. The [reproducible baseline](./docs/benchmarks.md) covers Node discovery and registration plus Worker first, last and missed dispatch with its test conditions; route count alone is not a latency budget.
 
 #### Deployment example
 
-Complete Workers project structure:
-
-```
+```text
 my-worker/
 ├── src/
-│   ├── index.ts              # Worker entry point
-│   ├── worker-routes.ts      # Generated manifest (gitignored or committed)
+│   ├── index.ts              # Worker entry
+│   ├── worker-routes.ts      # Generated manifest (commit it or ignore it)
 │   └── controllers/
 │       ├── get-users.ts
 │       ├── get-[id].ts
@@ -987,7 +971,7 @@ my-worker/
 └── tsconfig.json
 ```
 
-**wrangler.toml:**
+`wrangler.toml`:
 
 ```toml
 name = "my-api"
@@ -997,17 +981,13 @@ compatibility_date = "2024-01-01"
 [build]
 command = "npm run build"
 
-# Environment variables (secrets via `wrangler secret put`)
 [vars]
 ENVIRONMENT = "production"
 
-# KV, D1, R2 bindings as needed
 [[kv_namespaces]]
 binding = "CACHE"
 id = "your-kv-namespace-id"
 ```
-
-**package.json scripts:**
 
 ```json
 {
@@ -1019,8 +999,8 @@ id = "your-kv-namespace-id"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240806.0",
-    "wrangler": "^3.60.0",
-    "typescript": "^5.5.0"
+    "typescript": "^5.5.0",
+    "wrangler": "^3.60.0"
   },
   "dependencies": {
     "@chaeco/auto-router": "^0.4.1"
@@ -1028,49 +1008,13 @@ id = "your-kv-namespace-id"
 }
 ```
 
-**src/index.ts:**
-
-```typescript
-import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
-import { routes } from './worker-routes'
-
-export interface Env {
-  CACHE: KVNamespace
-  DATABASE_URL: string
-}
-
-const router = createWorkerRouter<Env>({
-  routes,
-  notFound: (req) => new Response(`Not Found: ${new URL(req.url).pathname}`, { status: 404 }),
-  onError: (err, req) => {
-    console.error('Request failed:', err)
-    return new Response('Internal Server Error', { status: 500 })
-  }
-})
-
-export default {
-  fetch: router.fetch
-}
-```
-
-**Deployment workflow:**
-
 ```bash
-# 1. Generate routes manifest
-npm run build:routes
-
-# 2. Test locally
-npm run dev
-# → http://localhost:8787
-
-# 3. Deploy to production
-npm run deploy
-# → https://my-api.your-subdomain.workers.dev
+npm run build:routes   # 1. regenerate the manifest
+npm run dev            # 2. test locally at http://localhost:8787
+npm run deploy         # 3. publish
 ```
 
-**Regenerate manifest on file changes:**
-
-Add a `watch` script for development:
+To regenerate on file changes, add a watcher:
 
 ```json
 {
@@ -1081,142 +1025,110 @@ Add a `watch` script for development:
 }
 ```
 
----
+### Configuration forms and batching
 
-## API Reference
+| Form | Call | Batch semantics |
+|---|---|---|
+| Single config | `autoRouter({ dir, prefix })` | One batch: every route of that directory sorted together |
+| Prefix array | `autoRouter({ dir, prefix: ['/api', '/v1'] })` | One batch. Each prefix becomes its own expanded config, and the ignore patterns are compiled once for all of them |
+| Merged array | `autoRouter([cfgA, cfgB])` | One batch across every entry and every prefix — this is how two directories are sorted together |
+| Multiple calls | `autoRouter(cfgA)(app)` then `autoRouter(cfgB)(app)` | Two batches; the host keeps its own order, so a route from batch A can shadow one from batch B |
+| Config array entry without `dir` | `autoRouter([{ prefix: '/internal' }])` | Falls back to `'./controllers'` like the single form |
+| Prefix `''` | `autoRouter({ dir, prefix: '' })` | Routes are registered without a prefix |
 
-### `autoRouter(options)`
+Each expanded config gets `dir: './controllers'`, `prefix: '/api'`, `strict: true`, `logging: true` when the corresponding field is absent (`src/auto-router.ts:74`). A prefix longer than one character loses one trailing slash before expansion (`src/auto-router.ts:73`).
 
-Factory function. Returns an async plugin function `(app) => Promise<void>` for use with `app.extend()`.
+### Best practices
 
-**Options:**
+| Do | Instead of |
+|---|---|
+| Use nested directories for resource hierarchies: `users/[userId]/posts/get.ts` | `get-users-[userId]-posts.ts` |
+| Use `[dirName]` dynamic directories for parent-resource parameters | Long file names carrying every parameter |
+| Use `createHandler` when a route needs metadata or its own middleware | Wrapping the handler ad hoc inside the file |
+| Keep access rules in middleware — `app.use()` for a default, `createHandler`'s third argument for one route | Reading `app.$routes.all` at request time to decide access |
+| Keep handler logic thin and delegate to services | Business logic in route files |
+| Keep `strict: true` (the default) and one export style per directory | Mixing styles, which non-strict mode only tolerates |
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `dir` | `string` | `'./controllers'` | Path to controller directory |
-| `prefix` | `string \| string[]` | `'/api'` | Route prefix; `''` for no prefix |
-| `strict` | `boolean` | `true` | Strict export validation |
-| `logging` | `boolean` | `true` | Console log output |
-| `onLog` | `(level, message) => void` | — | Custom log sink |
+| Avoid | Reason |
+|---|---|
+| Flattening a deep tree into one long file name | Past three hyphens the name stops being readable; use directories |
+| Creating controller files outside the configured `dir` | They are never scanned |
+| Forgetting to update middleware path rules when controllers move | Middleware matches concrete request paths, not files |
+| Editing `dist/` or `worker-routes.ts` by hand | `dist/` comes from `npm run build`; the manifest comes from the CLI |
 
-`options` can also be an **array** of the above for merged multi-configuration.
+## Errors
 
-### `staticAutoRouter(options)`
+Every message below is copied from `src/`. Scan-time problems are logged and the entry skipped; configuration problems throw when the plugin is created.
 
-For runtimes without filesystem access. Accepts statically imported routes instead of scanning a directory.
+| Code / message | When it is raised | How to handle |
+|---|---|---|
+| `Auto-router plugin requires an application instance` | `autoRouter(options)()` called without an app — `src/auto-router.ts:87` | Throws at plugin call time |
+| `Static auto-router plugin requires an application instance` | `staticAutoRouter(options)()` called without an app — `src/static-router.ts:35` | Throws at plugin call time |
+| `autoRouter() options: "defaultRequiresAuth" was removed in 0.4.0. …` | A config still passes `defaultRequiresAuth`, `forcePublic` or `forceProtected`; the label names `config[i]` for merged configs — `src/removed-auth.ts:32` | Throws at factory call time |
+| `Invalid ignore entry at index 0: expected a string, RegExp, or { pattern, type } object` | An `ignore` entry is `null`, a number or another non-object — `src/ignore.ts:52` | Throws at factory call time |
+| `Invalid ignore entry at index 0: "pattern" must be a string or RegExp` | An `ignore` entry object has a bad `pattern` — `src/ignore.ts:61` | Throws at factory call time |
+| `Invalid ignore type at index 0: "folder" — expected "file", "dir" or "both"` | `type` is outside the union — `src/ignore.ts:64` | Throws at factory call time |
+| `Invalid ignore pattern at index 0 ("["): Unterminated character class` | A string pattern is not a valid regex — `src/ignore.ts:70` | Throws at factory call time |
+| `File name must be a valid HTTP method or start with method- (get\|post\|put\|delete\|patch\|head\|options)` | A file name starts with no known method, e.g. `users-get.ts` or `helpers.ts` — `src/validation.ts:49` | Logged as `❌ Skip file: <path>`, file skipped |
+| `File name uses "GET" — HTTP method prefix must be lowercase, e.g. "get-…"` | A wrong-cased method prefix, e.g. `GET-users.ts` — `src/validation.ts:44` | Logged as `❌ Skip file: <path>`, file skipped |
+| `Empty parameters not allowed [], use [id] instead of []` | `get-[].ts` — `src/parse-route.ts:36` | Logged as `❌ Skip file: <path>`, file skipped |
+| `Invalid route name "users-": must not start or end with "-" — use [id] for a dynamic segment` | `get-users-.ts`, `get--users.ts` — `src/parse-route.ts:42` | Logged as `❌ Skip file: <path>`, file skipped |
+| `Invalid parameter syntax in "a][b": params ([id]) and static text must alternate, joined by "-"` | `get-[a][b].ts`, `get-[id.ts` — `src/parse-route.ts:52` | Logged as `❌ Skip file: <path>`, file skipped |
+| `Invalid parameter name "user-id" in "user-id": only ASCII letters, digits and underscore allowed` | `get-[user-id].ts`, `get-[v1.2].ts`, `get-[用户名].ts` — `src/parse-route.ts:59` | Logged as `❌ Skip file: <path>`, file skipped |
+| `Invalid parameter name "id" in directory "users[id]": only ASCII letters, digits and underscore allowed` | A directory with a partial bracket and a non-ASCII or otherwise invalid name — `src/parse-route.ts:78` | Logged as `❌ Skip directory: <path>`, subtree skipped |
+| `Invalid parameter syntax in directory "[a b]": a parameter must be a single [id] segment without spaces` | A directory param containing a space, or `[]` — `src/parse-route.ts:87` | Logged as `❌ Skip directory: <path>`, subtree skipped |
+| `Invalid parameter syntax in directory "users[id]": a parameter must be a single [id] segment` | A directory that mixes static text and brackets, or has two tokens — `src/parse-route.ts:91` | Logged as `❌ Skip directory: <path>`, subtree skipped |
+| `In strict mode, only functions or createHandler results are allowed (got object)` | `strict: true` and the default export is a plain object — `src/load-routes.ts:27` | Logged as `❌ Failed to load route: <path>`, route skipped |
+| `File can only have default export, named exports are not allowed: foo, bar` | A controller also exports named bindings — `src/load-routes.ts:32` | Logged as `❌ Failed to load route: <path>`, route skipped |
+| `Default export is a falsy non-null value (0), expected a function or createHandler result` | `export default 0`, `export default ''`, `export default false` — `src/load-routes.ts:24` | Logged as `❌ Failed to load route: <path>`, route skipped |
+| `Exported object must contain handler function` | Non-strict mode with `export default { meta }` — `src/load-routes.ts:38` | Logged as `❌ Failed to load route: <path>`, route skipped |
+| `Unsupported export type: number` | Any other default export type, e.g. `export default 42` — `src/load-routes.ts:43` | Logged as `❌ Failed to load route: <path>`, route skipped |
+| `❌ Failed to load route: <path>` followed by `   ❌ <cause>` | Any import or read failure, including a module that throws while evaluating — `src/load-routes.ts:91` | Both lines logged; route skipped |
+| `❌ Failed to scan directory: <absolute path>` | `dir` does not exist or is unreadable — `src/load-routes.ts:65` | Logged; the plugin resolves |
+| `❌ Duplicate route: GET /api/: — skipped` | A second file maps to the same method and shape — `src/route-registration.ts:26` | Logged, candidate skipped; the earlier registration stays |
+| `❌ Framework rejected GET /api/:id (<file>): <message>` | The host's registration call threw or rejected — `src/route-registration.ts:61` | Logged; nothing recorded, so a later same-shape candidate can still register |
+| `Handler for GET /api/users is not a function (got object)` | Worker manifest entry whose handler is not callable — `src/worker-manifest.ts:124` | Thrown inside `fetch`, routed to `onError`, default 500 |
+| `Middleware for GET /api/users is not a function (got string)` | Worker middleware entry that is not callable — `src/worker-manifest.ts:130` | Routed to `onError` |
+| `next() called multiple times` | Worker middleware calls `next()` twice — `src/worker-manifest.ts:145` | Routed to `onError` |
+| `Failed to serialize response as JSON: Converting circular structure to JSON` | Worker handler returns a value `JSON.stringify` rejects — `src/worker-manifest.ts:162` | Routed to `onError` |
+| `Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]` | Fewer than two positional arguments — `src/build-worker-manifest.ts:132` | Printed, exit code 1 |
+| `Error: --ignore requires a regex pattern` | `--ignore` with no value — `src/build-worker-manifest.ts:122` | Printed, exit code 1 |
+| `Duplicate route: GET /api/: (first <file>, duplicate <file>)` | `--fail-on-duplicate` and two files share a method and shape — `src/build-worker-manifest.ts:71` | Printed as `❌ Error: …`, exit code 1, no output written |
+| `Failed to scan directory: <message>` | The CLI cannot read `<controllersDir>` — `src/build-worker-manifest.ts:58` | Printed as `❌ Error: …`, exit code 1 |
 
-**Options:**
+Two failures are non-blocking by design: a directory named like an HTTP method only warns, and a `meta.requiresAuth` flag only warns once per process (`src/removed-auth.ts:44`).
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `routes` | `StaticRoute[]` | **required** | Array of `{ method, path, handler }` |
-| `logging` | `boolean` | `true` | Console log output |
-| `onLog` | `(level, message) => void` | — | Custom log sink |
+## Compatibility
 
-**`StaticRoute`:**
+| Item | Value | Notes |
+|---|---|---|
+| Node.js | `>=18.0.0`; CI runs the suites on 18, 20 and Windows with 20 | `package.json` → `engines`, `.github/workflows/ci.yml` |
+| Module format | ESM only. `import` works; `require('@chaeco/auto-router')` does not, because `exports` has no `require` condition | `package.json` → `exports` |
+| Runtime dependencies | None. Node built-ins (`fs`, `path`, `url`) are external in the Node bundle; the Worker bundle uses Fetch globals only | `package.json`, `rollup.config.mjs` |
+| TypeScript | Declarations ship in `dist/`; `strict` and `@ts-expect-error` cases are covered by the packaged-consumer check | `npm run typecheck`, `npm run test:package` |
+| Tested hosts | Hoa 0.4 with `@hoajs/router` 0.3 on Node 20+; Express 5 with a plain `(req, res)` handler | `src/__tests__/entry-contract.test.ts`, `src/__tests__/express-host.test.ts` |
+| Host requirement | An object with `app[method](path, ...middlewares, handler)`; the plugin writes `app.$routes` and `app.$registeredRoutes` | `src/route-registration.ts:48`, `src/handler.ts:62` |
+| Not translated | Express `(req, res, next)`, Koa router middleware, Fastify hooks; Koa needs a router of its own | `src/__tests__/express-host.test.ts` |
+| Workers runtime | Any runtime exposing `Request`, `Response`, `URL` and the `fetch(req, env, ctx)` handler shape; `@cloudflare/workers-types` is optional and only used by consumers | `src/worker-manifest.ts:4` |
+| Worker limitations | No filesystem, no build-time scanning at runtime, no request-time registry, no `ctx.meta`, no optional segments or wildcards | see [Behavior](#behavior) |
+| Bundlers | `staticAutoRouter` and the generated manifest work with esbuild, webpack and rollup/rolldown because both are plain imports | `example/README.md` |
+| Deliberately out of scope | Route-level caching, tracing, body parsing, validation, auth classification | CHANGELOG 0.4.0 |
 
-```typescript
-interface StaticRoute {
-  method: string    // 'get', 'post', 'put', 'delete', 'patch'
-  path: string      // '/api/users', '/api/:id'
-  handler: any      // async function or createHandler() result
-}
-```
+## Docs
 
-### `createWorkerRouter(options)`
-
-For Cloudflare Workers and other Web Platform `fetch(request, env, ctx)` runtimes. Returns a router with a `fetch` method.
-
-**Options:**
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `routes` | `WorkerManifestRoute[]` | **required** | Array of routes (from generated manifest) |
-| `onDuplicate` | `(kept, skipped) => void` | warn | Called at construction; may throw to reject the manifest |
-| `notFound` | `(req, env, ctx) => Response \| Promise<Response>` | `404 'Not Found'` | Custom 404 handler |
-| `onError` | `(err, req, env, ctx) => Response \| Promise<Response>` | `500 'Internal Server Error'` | Custom error handler |
-
-**`WorkerManifestRoute`:**
-
-```typescript
-interface WorkerManifestRoute<TEnv = unknown, TCtx = ExecutionContext> {
-  pattern: string   // Express-style path: '/api/users/:id'
-  method: string    // 'GET', 'POST', etc.
-  handler: unknown  // Route handler function or createHandler result
-  middlewares?: RouteMiddleware<WorkerRouteContext<TEnv, TCtx>>[]
-}
-```
-
-**`WorkerRouteContext`:**
-
-```typescript
-interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
-  req: Request
-  env: TEnv
-  ctx: TCtx
-  params: Record<string, string>
-  res: {
-    status: number
-    headers: Record<string, string>
-    body: string | ArrayBuffer | ReadableStream | null
-  }
-}
-```
-
-**CLI for manifest generation:**
-
-```bash
-npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]
-```
-
-See [Cloudflare Workers](#cloudflare-workers) section for complete usage.
-
-### `createHandler(handler, meta?, middlewares?)`
-
-```typescript
-createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
-  handler: RouteHandler<TCtx, TRes>,
-  meta?: TMeta & Pick<RouteMeta, 'description'>,
-  middlewares?: RouteMiddleware<TCtx>[]
-): RouteConfig<TCtx, TRes, TMeta>
-```
-
-Wraps a handler function with metadata. An empty `{}` meta is normalized to `undefined`, and an empty `[]` middlewares is normalized to `undefined`.
-
-**`RouteMeta` fields:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `description` | `string` | Human-readable route description |
-| `[key: string]` | `unknown` | Any custom metadata |
-
-**`RouteMiddleware`:**
-
-```typescript
-type RouteMiddleware<TCtx = any> =
-  (ctx: TCtx, next: () => Promise<any> | any) => Promise<any> | any
-```
-
-Koa/Hoa-style route-level middleware. Registered before the handler — see [Method 3](#method-3-createhandler-with-route-level-middlewares).
-
-### `isRouteConfig(obj)`
-
-```typescript
-isRouteConfig(obj: any): obj is RouteConfig
-```
-
-Returns `true` if `obj` was created by `createHandler()`. Useful for type-narrowing.
-
-### Exported types
-
-```typescript
-export type { RouteHandler, RouteMiddleware, RouteMeta, RouteConfig, RouteInfo, AppRoutesRegistry } from '@chaeco/auto-router'
-export type { StaticRoute, StaticAutoRouterOptions } from '@chaeco/auto-router'
-export type { WorkerManifestRoute, WorkerRouteContext, WorkerRouterOptions } from '@chaeco/auto-router/worker-manifest'
-```
-
----
+| File | Contents |
+|---|---|
+| [README.md](README.md) | This file — install, quick start, the public API, behavior rules, error messages and compatibility for both entries. |
+| [README-zh.md](README-zh.md) | Chinese edition of this README; same headings, code blocks and tables. |
+| [CHANGELOG.md](CHANGELOG.md) | Version history; 0.4.0 records the removed auth options and the migration. |
+| [AGENTS.md](AGENTS.md) | Repository map for coding agents: what each `src/` module owns, the test layout and the doc conventions. |
+| [llms.txt](llms.txt) | Machine-readable summary: quick facts, a minimal example, one line per public export and the hard constraints. |
+| [llms-full.txt](llms-full.txt) | `llms.txt`, this README and `docs/benchmarks.md` concatenated by `npm run docs:llms`. |
+| [docs/benchmarks.md](docs/benchmarks.md) | Routing baseline with the conditions to reproduce each row for Node discovery and Worker dispatch at 10, 100 and 1,000 routes. |
+| [example/README.md](example/README.md) | Runnable Hoa and Worker example: directory layout, controllers and the generated manifest. |
+| [Docs site](https://chaeco.github.io/auto-router/docs.html) | Hosted HTML documentation from `docs/index.html`; `npm run build:docs` injects the version badge. |
+| [Website](https://chaeco.github.io/auto-router/) | Project landing page from `website/index.html`. |
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](./LICENSE).

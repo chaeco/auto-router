@@ -24,7 +24,10 @@
     "scripts/init-skills.js",
     "CHANGELOG.md",
     "README.md",
-    "README-zh.md"
+    "README-zh.md",
+    "llms.txt",
+    "llms-full.txt",
+    "AGENTS.md"
   ],
   "bin": {
     "auto-router-init-skills": "scripts/init-skills.js",
@@ -33,6 +36,7 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rollup -c rollup.config.mjs && node scripts/restore-shebang.mjs",
     "build:docs": "node scripts/inject-version.js",
+    "docs:llms": "node scripts/build-llms.mjs",
     "dev": "rollup -c rollup.config.mjs -w",
     "prepack": "npm run build && npm run build:docs",
     "version:bump": "node scripts/bump-version.js",

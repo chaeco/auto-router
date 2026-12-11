@@ -1,47 +1,13 @@
 # @chaeco/auto-router
 
-[English](./README.md) · **简体中文** · [文档](https://chaeco.github.io/auto-router/docs.html) · [官网](https://chaeco.github.io/auto-router/)
+`@chaeco/auto-router` 把控制器文件名映射成路由 —— `get-users.ts` 就是 `GET /api/users` —— 在 Node 宿主上运行时注册，或为 Fetch Worker 生成构建时清单。
 
 [![npm version](https://badge.fury.io/js/%40chaeco%2Fauto-router.svg)](https://badge.fury.io/js/%40chaeco%2Fauto-router)
 [![codecov](https://codecov.io/gh/chaeco/auto-router/branch/main/graph/badge.svg)](https://codecov.io/gh/chaeco/auto-router)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
-在 Node 宿主上按文件注册路由，或为 Fetch Worker 生成静态清单。三入口共享命名规则，不转换框架中间件。
-
-## 特性
-
-- 🚀 基于文件结构的零配置自动路由
-- 📁 支持嵌套目录结构和自动路径构建
-- ⚡ `[param]` 动态参数语法 — 单参数和多参数路由
-- 🧩 元数据透传（`createHandler`）— 只记录进路由表，从不解释；认证交由应用中间件
-- 🔍 内置文件名、参数和重复路由校验
-- 📝 完全 TypeScript 类型安全 — `RouteHandler<TCtx, TRes>` 泛型，无框架耦合
-- 🛡️ 跨实例重复路由检测（通过共享 `app.$registeredRoutes`）
-- 🎛️ Prefix 数组支持 — 同一控制器目录注册到多个前缀
-- 🧩 合并式多配置支持 — 一次调用配置多个目录
-- 📢 通过 `onLog` 回调自定义日志输出
-- 🙈 通过 `ignore` 按名称正则跳过文件/文件夹 — 如 `^__` 忽略 `__` 开头的条目
-- 🌐 `staticAutoRouter` 支持无文件系统的运行时（边缘函数、打包应用）
-- ☁️ **Cloudflare Workers 支持** — 构建时清单生成 + 零依赖 `createWorkerRouter`
-
-## 三入口行为契约
-
-| 行为 | 动态 `autoRouter` | `staticAutoRouter` | `createWorkerRouter` |
-|---|---|---|---|
-| 安装 | 扫描文件、并发导入，再按序注册。一次调用中的配置数组和前缀属于**同一批**。 | 对传入的一组路由排序，再向宿主注册。 | 创建路由器时解析并排序一份清单。 |
-| 匹配 | 同批有交集的路径，在第一个不同的位置让静态段先于参数段注册。实际分派由宿主负责。 | 排序规则相同；两个 Node 入口都不会重排宿主已有路由。 | 同样的逐段优先级；静态文本区分大小写，方法名不区分。忽略空段，尾斜杠和连续斜杠在**匹配、去重**时等价。 |
-| 参数与重复项 | 保留参数名。方法与路径形状相同，保留同一 app 上首个注册成功者；通过 `onLog` 报告跳过项。 | 同左，独立安装也共享去重状态。斜杠和大小写匹配由宿主决定。 | 保留首个声明（在验证处理器之前）。构造时报告原路径和跳过路径；`onDuplicate(kept, skipped)` 可收集诊断或抛错。 |
-| 中间件与错误 | 将 `...middlewares, handler` 传给宿主。无效导出记录错误并跳过；缺少默认导出或值为 null/undefined 时兼容旧版静默跳过；被 ignore 的文件不执行。 | 同样调用宿主；无效处理器记录错误并跳过。两个 Node 入口遇到宿主拒绝注册都单独报错，不登记成功。 | 包装器中间件先于清单中间件。匹配到无效处理器/中间件或执行抛错走 `onError`（默认 500）；未命中走 `notFound`（默认 404）。 |
-| 元数据 | 注册后在 `app.$routes.all[i].meta` 读作者声明；路由从不解释它，认证由应用中间件执行。 | 同左。 | 无路由表，也没有请求时的 `ctx.meta`。执行策略请用应用中间件，或在定义处理器时通过闭包传入。 |
-
-**按能力看框架兼容。** Node 20+ 上用真实 Hoa 0.4 + `@hoajs/router` 0.3 验证请求、嵌套 `(ctx, next)`、解码后的 `ctx.req.params` 与宿主错误传播。Express 5 实测的是普通 `(req, res)`、`req.params` 和原生错误处理。库不转换 Express 的 `(req, res, next)`、Koa 路由中间件或 Fastify hooks；Koa 需要路由器，其他宿主或适配器需满足实际调用签名。Worker 的参数在 `ctx.params`，测试使用标准 Fetch API，并非所有厂商线上环境。
-
-**注册边界：** 先 `await autoRouter(options)(app)` 或 `await staticAutoRouter(options)(app)`，再服务请求或读取路由表。独立安装保留宿主顺序：在按注册顺序分派的宿主，先装的 `/items/:id` 仍可能抢先匹配后装的 `/items/featured`。需要一起排序时应合并配置。
-
-**在 CI 检查重复：** `auto-router-build-manifest ... --fail-on-duplicate` 在写入前以非零状态退出，并指出两个源文件。不传该参数则警告并保留首个发现的候选项；CLI 检查命名和形状，不执行处理器以验证导出。
-
----
+**[English](./README.md) · [简体中文](./README-zh.md) · [更新日志](./CHANGELOG.md) · [llms.txt](./llms.txt) · [AGENTS.md](./AGENTS.md)**
 
 ## 安装
 
@@ -49,71 +15,23 @@
 npm install @chaeco/auto-router
 ```
 
-### AI 工具 Skills
+| 要求 | 取值 | 依据 |
+|---|---|---|
+| Node.js | `>=18.0.0` | `package.json` → `engines.node` |
+| 模块格式 | 仅 ESM —— `"type": "module"`，`exports` 只提供 `import` 条件，没有 `require` | `package.json` |
+| 运行时依赖 | 无（只用 Node 内置模块与 Fetch API 全局对象） | `package.json` 没有 `dependencies` 字段 |
+| 类型声明 | `dist/index.d.ts`、`dist/worker-manifest.d.ts` —— 已随包提供，无需额外安装 `@types` | `package.json` → `types`、`exports` |
+| 宿主 | 任意暴露 `app[method](path, ...middlewares, handler)` 的对象 | `src/route-registration.ts:48` |
 
-本包内含 Claude Code 和 OpenAI Codex 的 AI agent skill。安装后执行一次：
+可选：包内附带 Claude Code 与 OpenAI Codex 的 agent skill。安装后执行一次，文件会被复制到 `.claude/skills/auto-router/` 和 `.codex/skills/auto-router/`：
 
 ```bash
 npx auto-router-init-skills
 ```
 
-这会将 skill 文件复制到项目的 `.claude/skills/auto-router/` 和 `.codex/skills/auto-router/`。此后 AI 工具在创建路由时会自动遵守文件命名、导出方式、权限规则和最佳实践。
-
----
-
-## 目录
-
-- [快速开始](#快速开始)
-- [文件命名规则](#文件命名规则)
-  - [基本格式](#基本格式)
-  - [单参数](#单参数)
-  - [多参数](#多参数)
-  - [动态目录名](#动态目录名)
-  - [扁平文件 vs 目录嵌套的选择](#扁平文件-vs-目录嵌套的选择)
-  - [路由转换规则（参考）](#路由转换规则参考)
-- [导出方式](#导出方式)
-  - [方式 1：纯函数](#方式-1纯函数)
-  - [方式 2：createHandler 包装](#方式-2createhandler-包装)
-  - [方式 3：createHandler + 路由级中间件](#方式-3createhandler--路由级中间件)
-  - [严格模式](#严格模式)
-- [认证（由应用中间件执行）](#认证由应用中间件执行)
-  - [全局守卫](#全局守卫)
-  - [单路由守卫](#单路由守卫)
-  - [从路由级分类迁移](#从路由级分类迁移)
-- [配置](#配置)
-  - [单配置](#单配置)
-  - [Prefix 数组](#prefix-数组)
-  - [合并式配置（数组）](#合并式配置数组)
-  - [多次调用](#多次调用)
-  - [无前缀](#无前缀)
-- [路由注册表](#路由注册表)
-- [API 文档生成](#api-文档生成)
-  - [OpenAPI / Swagger](#openapi--swagger)
-  - [Postman Collection](#postman-collection)
-  - [Tags / 分组](#tags--分组)
-- [参数校验](#参数校验)
-- [类型安全](#类型安全)
-- [日志](#日志)
-- [忽略](#忽略)
-- [验证规则](#验证规则)
-- [最佳实践](#最佳实践)
-- [无文件系统访问的运行时](#无文件系统访问的运行时)
-  - [staticAutoRouter](#staticautorouter)
-  - [Cloudflare Workers](#cloudflare-workers)
-- [API 参考](#api-参考)
-  - [autoRouter(options)](#autorouteroptions)
-  - [staticAutoRouter(options)](#staticautorouteroptions)
-  - [createWorkerRouter(options)](#createworkerrouteroptions)
-  - [createHandler(handler, meta?, middlewares?)](#createhandlerhandler-meta-middlewares)
-  - [isRouteConfig(obj)](#isrouteconfigobj)
-  - [导出类型](#导出类型)
-- [许可证](#许可证)
-
----
-
 ## 快速开始
 
-```typescript
+```ts
 import { Hoa } from 'hoa'
 import { router } from '@hoajs/router'
 import { autoRouter, type AppLike } from '@chaeco/auto-router'
@@ -123,9 +41,9 @@ await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 export default app
 ```
 
-给定以下文件结构：
+给定以下目录：
 
-```
+```text
 controllers/
   get-users.ts                                      → GET /api/users
   get-[id].ts                                       → GET /api/:id
@@ -143,399 +61,449 @@ controllers/
     get-dashboard.ts                                → GET /api/admin/dashboard
 ```
 
-无需手动调用 `app.get(...)`。每个 `.ts` 文件即为一个路由。
+两段代码解释了大部分模型：
 
----
+```ts
+/* controllers/get-users.ts —— 普通函数就是一个完整路由 */
+export default async (ctx) => {
+  ctx.res.body = { users: [] }          // Hoa 在这里写响应体
+}
 
-## 文件命名规则
+/* controllers/get-[id].ts —— 参数名保持声明时的拼写 */
+export default async (ctx) => {
+  ctx.res.body = { id: ctx.req.params.id }
+}
+```
 
-每个路由文件名编码了 **HTTP 方法**和 **URL 结构**。auto-router 解析文件名并将其转换为框架路由注册。
+| 步骤 | 发生了什么 | 依据 |
+|---|---|---|
+| 1 | 插件按深度优先扫描 `dir`，同级条目按名称排序，只保留文件名以小写 HTTP 方法开头的 `.ts`（`.d.ts` 除外）与 `.js` 文件 | `src/scan-controllers.ts:44`、`:70` |
+| 2 | 每个文件名转换成路径，配置的 `prefix` 前置拼接 | `src/scan-controllers.ts:133`、`:170` |
+| 3 | 同一批次的所有候选按段优先级排序 | `src/load-routes.ts:70`、`src/route-order.ts:40` |
+| 4 | 模块并发导入，然后按上述排序结果依次注册 | `src/load-routes.ts:74`、`:81` |
+| 5 | 宿主接受的注册被追加到 `app.$routes.all` | `src/route-registration.ts:65` |
 
-### 基本格式
+先 `await autoRouter(options)(app)`，再提供请求服务或读取路由表。
 
-| 文件名 | 注册为 |
-|--------|--------|
-| `get.ts` | `GET /api`（在根目录时，路由为目录路径） |
-| `post.ts` | `POST /api` |
-| `admin/get.ts` | `GET /api/admin` |
-| `users/post.ts` | `POST /api/users` |
-| `get-users.ts` | `GET /api/users` |
-| `post-login.ts` | `POST /api/login` |
+## API
 
-**规则：** 文件名为 `{method}.ts` 时，以**目录路径**作为路由。文件名为 `{method}-{name}.ts` 时，将 `name` 追加到目录路径后。
+包的公开接口。`dist/index.d.ts` 精确声明了 `autoRouter`、`createHandler`、`isRouteConfig`、`staticAutoRouter` 及类型；子路径 `@chaeco/auto-router/worker-manifest` 声明 `createWorkerRouter` 及类型。清单 CLI 是 `bin`，不是可导入模块 —— 其契约见[行为](#构建时清单-cli)。
 
-### 单参数
+### `autoRouter(options?) => (app) => Promise<void>`
 
-用方括号 `[]` 包裹参数名，会被转换为 Express 风格的 `:param` 路径段。**参数名保留原始大小写**：`[userId]` 注册为 `:userId`，可通过 `ctx.params.userId` 读取。
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `options` | `AutoRouterOptions \| AutoRouterOptions[]` | 否 | `{}` | 单份配置，或构成一个批次的配置数组 |
 
-同一次安装中，从左到右逐段比较，静态段优先于参数段。例如 `/users/settings` 同时匹配 `/users/:id` 和 `/:group/settings` 时，前者优先。控制器并发导入，导入完成的先后不影响注册顺序。
+`AutoRouterOptions` 字段：
 
-| 文件名 | 注册为 |
-|--------|--------|
-| `get-[id].ts` | `GET /api/:id` |
-| `delete-[id].ts` | `DELETE /api/:id` |
-| `get-[userId].ts` | `GET /api/:userId` |
-| `post-[type].ts` | `POST /api/:type` |
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `dir` | `string` | 否 | `'./controllers'` | 控制器目录，相对 `process.cwd()` 解析 |
+| `prefix` | `string \| string[]` | 否 | `'/api'` | 前置到每个发现路径；`''` 表示不带前缀；数组表示每个条目各注册一次 |
+| `strict` | `boolean` | 否 | `true` | `true` 只接受普通函数或 `createHandler` 结果；`false` 也接受普通 `{ handler }` 对象，但会警告 |
+| `logging` | `boolean` | 否 | `true` | 未提供 `onLog` 时的控制台输出开关 |
+| `ignore` | `IgnorePattern[]` | 否 | `[]` | 匹配条目 basename 的正则模式 —— 见[忽略规则](#忽略规则) |
+| `onLog` | `(level: 'info' \| 'warn' \| 'error', message: string) => void` | 否 | — | 自定义日志接收器；提供后完全替代控制台输出 |
 
-### 多参数
+**返回** `(app: AppLike) => Promise<void>` —— 插件函数。Promise 在该批次所有路由导入、排序并注册完成后 resolve。
 
-文件名中的多个 `[param]` 段用 `-` 分隔。每个 `-` 在两个段之间转换为 URL 中的 `/`。
+**抛出** —— 调用工厂时：非法的 `ignore` 条目（`src/ignore.ts:52`、`:61`、`:64`、`:70`）、已删除的认证选项（`src/removed-auth.ts:32`）；调用插件时：缺少 `app`（`src/auto-router.ts:87`）。目录不存在或不可读**不会**抛出：只记录 `❌ Failed to scan directory: <绝对路径>`，插件照常 resolve（`src/load-routes.ts:64`）。
 
-| 文件名 | 注册为 | 模式 |
-|--------|--------|------|
-| `get-[userId]-posts.ts` | `GET /api/:userId/posts` | 参数 + 静态 |
-| `get-users-[id].ts` | `GET /api/users/:id` | 静态 + 参数 |
-| `get-[userId]-[postId].ts` | `GET /api/:userId/:postId` | 参数 + 参数 |
-| `put-[userId]-profile.ts` | `PUT /api/:userId/profile` | 参数 + 静态 |
-| `get-[org]-settings-[key].ts` | `GET /api/:org/settings/:key` | 参数 + 静态 + 参数 |
-| `get-[a]-[b]-[c].ts` | `GET /api/:a/:b/:c` | 三个连续参数 |
+```ts
+import { autoRouter } from '@chaeco/auto-router'
 
-### 动态目录名
+// 单目录
+await autoRouter({ dir: './controllers' })(app)
 
-目录名也可以包含 `[param]` 方括号。这是表达超过两层嵌套资源层级的推荐方式。
+// 同一批控制器注册到三个前缀：get-users.ts → /api/users、/v1/users、/v2/users
+await autoRouter({ dir: './controllers', prefix: ['/api', '/v1', '/v2'] })(app)
 
-| 文件路径 | 注册为 |
-|----------|--------|
-| `users/[userId]/get.ts` | `GET /api/users/:userId` |
-| `users/[userId]/posts/get.ts` | `GET /api/users/:userId/posts` |
-| `users/[userId]/posts/[postId]/get.ts` | `GET /api/users/:userId/posts/:postId` |
-| `users/[userId]/posts/get-[id].ts` | `GET /api/users/:userId/posts/:id` |
+// 一个批次、三个目录，每项有各自的选项
+await autoRouter([
+  { dir: './controllers/admin', prefix: '/api/admin', strict: true },
+  { dir: './controllers/public', prefix: '/api/public', ignore: ['^__'] },
+  { dir: './controllers/v2', prefix: ['/api/v2', '/v2'] },
+])(app)
 
-动态目录和文件级参数可以自然组合——递归扫描时先处理目录参数，再处理文件名参数。
+// 无前缀：get-users.ts → /users
+await autoRouter({ dir: './controllers', prefix: '' })(app)
+```
 
-### 扁平文件 vs 目录嵌套的选择
+独立调用属于独立批次，见[配置形式与批次](#配置形式与批次)。
 
-`GET /api/users/:userId/posts/:postId/comments/:commentId` 可以用两种方式表达：
+### `staticAutoRouter(options) => (app) => Promise<void>`
 
-| 方式 | 文件路径 | 评价 |
-|------|----------|------|
-| 扁平文件 | `get-users-[userId]-posts-[postId]-comments-[commentId].ts` | ❌ 60+ 字符，不可读 |
-| 目录嵌套 | `users/[userId]/posts/[postId]/comments/get-[commentId].ts` | ✅ 每段短小清晰 |
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `options` | `StaticAutoRouterOptions` | 是 | — | 路由列表与日志选项；不扫描目录 |
 
-**经验法则：**
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `routes` | `StaticRoute[]` | 是 | — | `{ method, path, handler }` 条目，handler 由调用方静态导入 |
+| `logging` | `boolean` | 否 | `true` | 未提供 `onLog` 时的控制台输出开关 |
+| `onLog` | `(level, message) => void` | 否 | — | 自定义日志接收器 |
 
-- **≤ 3 个路径段**（方法 + 2 个连字符）：扁平文件即可 —— `get-[userId]-posts.ts`
-- **> 3 个路径段**：使用目录嵌套 —— `users/[userId]/posts/get-[id].ts`
-- **资源层级**天然映射到目录树 —— `users/`、`posts/`、`comments/` 是目录树，不是文件名前缀
+`StaticRoute` 字段：
 
-### 路由转换规则（参考）
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `method` | `string` | 是 | HTTP 方法，如 `'get'` 或 `'GET'`；注册时统一转大写 |
+| `path` | `string` | 是 | Express 形式的完整路径，如 `'/api/users/:id'`。含 `[` 或 `]` 的路径会被记录错误并跳过 |
+| `handler` | `unknown` | 是 | 函数或 `createHandler` 结果；普通 `{ handler, meta, middlewares }` 对象在此处也被接受，与严格模式的 `autoRouter` 不同 |
 
-文件名中的 `routeName`（`method-` 之后的部分）经过三步正则转换：
+**返回** `(app: AppLike) => Promise<void>` —— 插件函数：用与扫描器相同的比较器对 `routes` 的副本排序，然后逐条注册。
+
+**抛出** —— 调用工厂时：已删除的认证选项（`src/removed-auth.ts:32`）；调用插件时：缺少 `app`（`src/static-router.ts:35`）。每条路由自身的问题都只记录日志并跳过（`src/static-router.ts:45`、`:60`、`:69`）。
+
+```ts
+import { staticAutoRouter } from '@chaeco/auto-router'
+import getUsers from './controllers/get-users'
+import getUserById from './controllers/get-[id]'
+import postLogin from './controllers/post-login'
+
+await staticAutoRouter({
+  routes: [
+    { method: 'get', path: '/api/users', handler: getUsers },
+    { method: 'get', path: '/api/:id', handler: getUserById },
+    { method: 'post', path: '/api/login', handler: postLogin },
+  ],
+  logging: false,
+})(app)
+// 注册顺序：/api/users、/api/login、/api/:id（静态段优先）
+```
+
+### `createHandler(handler, meta?, middlewares?) => RouteConfig`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `handler` | `RouteHandler<TCtx, TRes>` | 是 | — | `(ctx) => any`；当第二个泛型不是 `void` 时为 `(req, res) => any` |
+| `meta` | `TMeta & Pick<RouteMeta, 'description'>` | 否 | — | 透传到 `app.$routes.all[i].meta` 的元数据；`{}` 归一化为 `undefined` |
+| `middlewares` | `RouteMiddleware<TCtx>[]` | 否 | — | 注册在 handler 之前的 `(ctx, next)` 链；`[]` 归一化为 `undefined` |
+
+**返回** `RouteConfig<TCtx, TRes, TMeta>` —— `{ handler, meta?, middlewares?, __routeConfigBrand: true }`。这个 brand 就是 `isRouteConfig` 检查的标记，也是严格模式接受的依据。
+
+**抛出** —— 不抛出。非法参数在后续阶段暴露：非函数 `handler` 在注册时被拒绝（`src/load-routes.ts:38`），非函数中间件由 `createWorkerRouter` 在请求时拒绝（`src/worker-manifest.ts:130`）。
+
+```ts
+import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from './middleware/require-admin'
+
+// controllers/get-products.ts —— 只带元数据
+export default createHandler(
+  async (ctx) => { ctx.res.body = { products: [] } },
+  { description: 'List products', tags: ['Catalog'] },
+)
+
+// controllers/post-products.ts —— 元数据 + 单路由守卫
+export default createHandler(
+  async (ctx) => { ctx.res.body = await db.products.create(ctx.req.body) },
+  { description: 'Create a product' },
+  [requireAdmin],
+)
+```
+
+`RouteMeta` 字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `description` | `string` | 否 | 人类可读描述，文档生成器会读取 |
+| `[key: string]` | `unknown` | 否 | 任意自定义字段 —— `tags`、`roles`、`audit`；路由器从不读取 |
+
+`RouteMiddleware`：
+
+| 形态 | 说明 |
+|---|---|
+| `(ctx: TCtx, next: () => Promise<any> \| any) => Promise<any> \| any` | Koa/Hoa 风格中间件。Node 入口原样传给宿主；Worker 入口运行自己的 `(ctx, next)` 链 |
+
+### `isRouteConfig(obj) => boolean`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `obj` | `unknown` | 是 | — | 待判断的值 |
+
+**返回** `boolean` —— 仅当对象具有函数型 `handler` **并且** `__routeConfigBrand === true` 时才为 `true`，即由 `createHandler` 产生（`src/handler.ts:109`）。手写的 `{ handler }` 对象返回 `false`。
+
+**抛出** —— 不抛出。
+
+```ts
+import { createHandler, isRouteConfig } from '@chaeco/auto-router'
+
+const wrapped = createHandler(async (ctx) => { ctx.res.body = 'ok' })
+isRouteConfig(wrapped)                  // true
+isRouteConfig({ handler: () => 'ok' })  // false —— 没有 brand
+```
+
+### `createWorkerRouter(options) => { fetch }`
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `options` | `WorkerRouterOptions` | 是 | — | 清单路由与未命中、错误处理器 |
+
+子路径导出：`import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'`。
+
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `routes` | `WorkerManifestRoute[]` | 是 | — | 路由声明，通常来自生成的清单；构造时排序并去重 |
+| `onDuplicate` | `(kept, skipped) => void` | 否 | 每条被跳过的重复项 `console.warn` | 构造时对每个被跳过的重复项调用一次；在此抛错会拒绝整份清单 |
+| `notFound` | `(req, env, ctx) => Response \| Promise<Response>` | 否 | `new Response('Not Found', { status: 404 })` | 无声明匹配时调用 |
+| `onError` | `(err, req, env, ctx) => Response \| Promise<Response>` | 否 | `new Response('Internal Server Error', { status: 500 })` | 匹配到非函数 handler 或中间件、`next()` 被调用两次、JSON 序列化失败或 handler 抛错时调用 |
+
+`WorkerManifestRoute` 字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `pattern` | `string` | 是 | Express 形式路径，如 `'/api/users/:id'` |
+| `method` | `string` | 是 | 构造时转大写，与 `req.method` 比较 |
+| `handler` | `unknown` | 是 | 函数或 `createHandler` 结果；构造时拆包 |
+| `middlewares` | `RouteMiddleware<WorkerRouteContext>[]` | 否 | 追加的中间件链；`createHandler` 的中间件先执行 |
+
+`WorkerRouteContext` 字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `req` | `Request` | Web Platform 请求对象 |
+| `env` | `TEnv` | Worker 绑定（KV、D1、secrets） |
+| `ctx` | `TCtx` | 执行上下文（`waitUntil`、`passThroughOnException`） |
+| `params` | `Record<string, string>` | 已解码的路径参数，保留声明名 |
+| `res` | `{ status: number; headers: Record<string, string>; body: string \| ArrayBuffer \| ReadableStream \| null }` | 响应构建器；链上没有返回值时使用 |
+
+**返回** `{ fetch: (req: Request, env: TEnv, ctx: TCtx) => Promise<Response> }`。
+
+**抛出** —— 构造时除你自己的 `onDuplicate` 抛错外不抛出；请求期失败走 `onError`（`src/worker-manifest.ts:174`）。
+
+```ts
+import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
+import { routes } from './worker-routes'
+
+interface Env { CACHE: KVNamespace; DATABASE_URL: string }
+
+const router = createWorkerRouter<Env>({
+  routes,
+  notFound: (req) => new Response(`Not Found: ${new URL(req.url).pathname}`, { status: 404 }),
+  onError: (err) => {
+    console.error('Request failed:', err)
+    return new Response('Internal Server Error', { status: 500 })
+  },
+})
+
+export default { fetch: router.fetch }
+```
+
+响应处理，按以下顺序检查：
+
+| 步骤 | 链上的结果 | 实际响应 |
+|---|---|---|
+| 1 | `Response` 实例 | 原样返回；不合并 `ctx.res` |
+| 2 | 其他任何非 `null`、非 `undefined` 值 | JSON 正文，使用最终的 `ctx.res.status` 与 `ctx.res.headers`；未显式设置时为 `Content-Type: application/json` |
+| 3 | `undefined` 或 `null` | `ctx.res.body`，配 `ctx.res.status` 与 `ctx.res.headers` |
+
+## 行为
+
+三个入口共享同一条路径规则，但不转换框架中间件 API。路由器只注册路由，从不判断哪些路由是公开或受保护的；认证属于应用自己的中间件。
+
+### 入口契约
+
+| 行为 | 动态 `autoRouter` | `staticAutoRouter` | `createWorkerRouter` |
+|---|---|---|---|
+| 安装 | 扫描文件、并发导入，再按排序注册。一次调用中的配置数组与其前缀属于**同一批**。 | 对传入数组排序后向宿主注册。 | 构造时解析并排序一份清单。 |
+| 匹配 | 同批有交集的路径，在第一个不同位置让静态段先于参数段注册。分派由宿主负责。 | 排序规则相同；两个 Node 入口都不重排宿主上已有的路由。 | 同样的逐段优先级；静态文本区分大小写，方法名不区分大小写。空段（含尾斜杠与连续斜杠）既不影响匹配也不影响去重身份。 |
+| 参数与重复 | 保留参数名。方法 + 形状相同则同一 app 上首个注册成功者胜出；跳过项通过 `onLog` 报告。 | 同左，独立安装之间也共享去重状态。斜杠与大小写匹配由宿主决定。 | 首个声明胜出，且在处理器校验之前决定。构造时报告保留与跳过两个路径；提供 `onDuplicate(kept, skipped)` 可收集或抛错。 |
+| 中间件与错误 | 把 `...middlewares, handler` 传给宿主。无效导出记录日志并跳过（默认导出为 null/undefined 时是旧版静默跳过）；被忽略的文件不会被执行。 | 同样的宿主调用。无效处理器记录日志并跳过。两个 Node 入口遇到宿主拒绝注册都会单独报错，不登记成功。 | `createHandler` 中间件先于清单中间件运行。匹配到无效 handler 或中间件、以及任何未捕获的执行错误都走 `onError`（默认 500）；未命中走 `notFound`（默认 404）。 |
+| 元数据 | 注册后由作者提供：`app.$routes.all[i].meta`。路由器从不解释它。 | 同左。 | 没有注册表，也没有请求期 `meta`。请用应用中间件，或在定义 handler 时通过闭包带入策略。 |
+
+**按能力看框架兼容。** Node 20+ 上用真实 Hoa 0.4 加 `@hoajs/router` 0.3 验证请求、嵌套 `(ctx, next)` 中间件、解码后的 `ctx.req.params` 与宿主错误传播。Express 5 实测的是普通 `(req, res)` 处理器、`req.params` 和原生错误处理。库不转换 Express 的 `(req, res, next)`、Koa 路由中间件或 Fastify hooks；Koa 需要路由器，其他宿主或适配器必须自行实现其使用的注册签名。Worker 暴露 `ctx.params`，测试使用标准 Fetch API，并非所有厂商运行时。
+
+**注册边界。** 先 `await autoRouter(options)(app)` 或 `await staticAutoRouter(options)(app)`，再提供请求服务或读取路由表。独立安装保留宿主顺序：在按注册顺序分派的宿主上，先装的 `/items/:id` 仍可能抢走后装的 `/items/featured`。需要这些路径一起排序时使用合并配置。
+
+**CI 中的重复检查。** `auto-router-build-manifest … --fail-on-duplicate` 在写文件之前以非零状态退出，并指出两个源文件。不传该参数时，CLI 警告并保留首个发现的候选。它比较文件名与形状，不导入控制器。
+
+### 控制器发现
+
+| 方面 | 行为 | 依据 |
+|---|---|---|
+| 遍历 | 深度优先；同级条目按名称做字节比较排序，因此文件系统枚举顺序无法改变结果 | `src/scan-controllers.ts:70`、`src/route-order.ts:7` |
+| 接受的扩展名 | `both`（运行时默认）：`.ts`（`.d.ts` 除外）加 `.js`。`.d.ts` 文件被静默跳过 | `src/scan-controllers.ts:44` |
+| 前缀拼接 | `(prefix + routePath).replace(/\/+/g, '/')`，前缀重叠产生的双斜杠会被合并 | `src/scan-controllers.ts:171` |
+| 符号链接 | 链接会被 `stat` 并按目标处理：指向目录的链接按目录扫描，指向文件的链接成为一个路由。断链警告后跳过 | `src/scan-controllers.ts:77`、`:80` |
+| 符号链接环 | 目标已在当前递归路径上时跳过，并输出 `⚠️  Skip directory (scan failed): … symlink cycle`；两个同级别名指向同一目标会各自挂载 | `src/scan-controllers.ts:107`、`:116` |
+| 不可读子目录 | 警告后跳过，树的其余部分继续扫描 | `src/scan-controllers.ts:118` |
+| 根目录不可读 | 记录一次 `❌ Failed to scan directory: <绝对路径>`，插件仍然 resolve | `src/load-routes.ts:64` |
+| 目录名与方法同名 | `controllers/get/` 触发 `⚠️  Warning: Directory name "get" is an HTTP method keyword, consider renaming`，仍会照常扫描 | `src/scan-controllers.ts:93` |
+| 文件名或目录名非法 | 记录 `❌ Skip file: …` 或 `❌ Skip directory: …`，继续扫描 | `src/scan-controllers.ts:126`、`:99` |
+
+### 文件系统路由规则
+
+整条约定放在一张表里。下文的 `prefix` 为 `/api`，`dir` 为 `./controllers`。
+
+| 规则 | 示例路径 | 匹配的 URL | 优先级 | 例外 |
+|---|---|---|---|---|
+| 文件名为 `{method}.ts` 时，路由是**目录路径** | `get.ts` | `GET /api` | 只决定形状 | 在根目录时路由就是前缀本身 |
+| 同一条规则在子目录中 | `admin/get.ts` | `GET /api/admin` | 只决定形状 | — |
+| `{method}-{name}.ts` 把 `/{name}` 追加到目录路径 | `get-users.ts` | `GET /api/users` | 只决定形状 | `get-.ts`（空名称）被接受，行为等同 `get.ts` |
+| 目录嵌套逐段构成路径 | `users/[userId]/posts/get.ts` | `GET /api/users/:userId/posts` | 只决定形状 | 目录段必须是静态文本或恰好一个完整 `[param]` |
+| 文件名中的 `[param]` 变成 `:param` | `get-[id].ts` | `GET /api/:id` | 参数 | 名称原样保留，只允许 `[A-Za-z0-9_]` |
+| 参数与任意内容之间的 `-` 变成 `/` | `get-[userId]-posts.ts` | `GET /api/:userId/posts` | 参数 | 静态文本内部的 `-` 保持字面：`get-user-info.ts` → `/api/user-info` |
+| 一个文件名中的多个参数用 `-` 交替分隔 | `get-[a]-[b]-[c].ts` | `GET /api/:a/:b/:c` | 参数 | 相邻括号缺少 `-` 会被拒绝：`get-[a][b].ts` |
+| 第一个不同位置上静态段优先于参数段 | `get-users.ts` 与 `get-[id].ts` | `GET /api/users` 由前者处理 | 静态优先 | 比较从左往右逐段进行，后面的段无法推翻更早的差异 |
+| 所有共享段都相同时，较短路径优先 | `get.ts` 与 `get-[id].ts` | `/api` 先于 `/api/:id` 注册 | 短路径优先 | 仅在不存在静态与参数差异时才会走到这一步 |
+| 仍然并列时由方法名决定 | `delete-[id].ts` 与 `get-[id].ts` | `DELETE /api/:id` 先于 `GET /api/:id` | 方法名字母序 | 二者是不同路由；形状相同时文件顺序不起作用 |
+| 其余并列保持扫描顺序 | `get-[a].ts` 与 `get-[b].ts` | `/api/:a` 与 `/api/:b` —— 形状重复 | 扫描顺序（文件名 A→Z） | 后者属于重复路由，被跳过 |
+| 只接受 `{method}` 前缀与方法名本身 | `get-users.ts` | `GET /api/users` | — | `users-get.ts`、`GET-users.ts`、`index.ts` 记录错误并跳过 |
+| `prefix: ''` 不带前缀注册 | `get-users.ts` | `GET /users` | 只决定形状 | 前缀 `'/'` 经斜杠合并后得到相同结果 |
+| 前缀数组为每个条目各注册一次 | `get-users.ts` 配 `prefix: ['/api', '/v1']` | `GET /api/users`、`GET /v1/users` | 只决定形状 | 每个前缀在同一批次内展开为独立配置 |
+
+**没有**针对 `_`、`__` 前缀、`index.ts` 或同目录辅助文件的内置规则。这类文件都是普通候选，除非用 `ignore` 模式排除 —— 见[忽略规则](#忽略规则)。文件名不以小写 HTTP 方法开头时会被记录错误并跳过，所以 `helpers.ts` 永远不会成为路由。
+
+### 参数捕获
+
+| 语法 | 示例文件 | 匹配的 URL | `ctx.params` 结果 | 边界 |
+|---|---|---|---|---|
+| 一个文件级参数 | `get-[id].ts` | `GET /api/:id` | Node：由宿主提供（Hoa 上为 `ctx.req.params`）；Worker：`{ id: '<已解码>' }` | 恰好一个非空段；Worker 入口中空段不匹配 |
+| 参数加静态尾段 | `get-[userId]-posts.ts` | `GET /api/:userId/posts` | `{ userId }` | 尾段是字面量；缺少它则不匹配 |
+| 两个参数 | `get-[userId]-[postId].ts` | `GET /api/:userId/:postId` | `{ userId, postId }` | 段数必须完全一致 |
+| 目录参数 | `users/[userId]/get.ts` | `GET /api/users/:userId` | `{ userId }` | 参数必须占满整个目录段 |
+| 目录参数加文件参数 | `users/[userId]/posts/get-[id].ts` | `GET /api/users/:userId/posts/:id` | `{ userId, id }` | 目录参数在前，文件参数在后 |
+| 大小写 | `get-[userId].ts` | `GET /api/:userId` | 键为 `userId`，不是 `userid` | 声明的拼写原样传给 handler |
+| 百分号编码 | `get-[id].ts` 请求 `GET /api/Jane%20Doe` | `GET /api/:id` | Worker：`{ id: 'Jane Doe' }` | Worker 逐值解码；编码非法时该候选不匹配并尝试下一个 |
+| 参数名不同、形状相同 | `get-[id].ts` 与 `get-[user_id].ts` | 同为 `GET /api/:id` 形状 | 首个注册成功者保留自己的参数名 | 去重身份忽略参数名 —— 见[重复路由](#重复路由) |
+
+### 可选段
+
+| 语法 | 示例文件 | 匹配的 URL | `ctx.params` 结果 | 边界 |
+|---|---|---|---|---|
+| 无 | 无 | — | — | **不支持。** 文件名语法没有可选标记（`src/parse-route.ts:14`），两个匹配器都比较完整段数（`src/route-order.ts:20`、`src/worker-manifest.ts:42`）。`get-[id?].ts` 在参数名校验处失败并被跳过（`src/parse-route.ts:23`）；目录形式 `[id?]/` 在 `src/parse-route.ts:19` 就失败。Express 风格 `'/api/users/:id?'` 可以在 `staticAutoRouter` 中声明，此时由宿主解释，本包不解释 |
+
+要表达“可选尾段”，请声明两条路由（`get-users.ts` 与 `GET /api/users/:id`），或让参数路由容忍某个哨兵值。
+
+### 通配符
+
+| 语法 | 示例文件 | 匹配的 URL | `ctx.params` 结果 | 边界 |
+|---|---|---|---|---|
+| 无 | 无 | — | — | **不支持。** 文件名里的 `*` 不参与校验（`src/parse-route.ts:47` 在无括号时直接返回）并作为字面段透传，因此 `get-*.ts` 注册 `/api/*`；Hoa 路由器自行决定其含义，而 Worker 入口把 `*` 当作字面量与请求段比较（`src/worker-manifest.ts:56`）。splat 或 catch-all 行为必须来自宿主 |
+
+### 路由名转换
+
+文件名被拆成方法与路由名（`method-` 之后的部分），然后用三步有序正则转换（`src/parse-route.ts:103`）。
 
 | 步骤 | 模式 | 替换为 | 效果 |
-|------|------|--------|------|
-| 1 | `[param]` | `:param` | 方括号 → 冒号前缀 |
-| 2 | `-:` | `/:` | 连字符+冒号 → 斜杠+冒号 |
-| 3 | `:param-` | `:param/` | 冒号段+连字符 → 冒号段+斜杠 |
+|---|---|---|---|
+| 1 | `\[([A-Za-z0-9_]+)\]` | `:$1` | 括号 token 变成冒号参数 |
+| 2 | `-:` | `/:` | 参数前的连字符变成段分隔 |
+| 3 | `:([A-Za-z0-9_]+)-` | `:$1/` | 参数后的连字符变成段分隔 |
 
-**实际转换效果：**
-
-| 示例 `routeName` | 第 1 步 | 第 2 步 | 第 3 步 | 结果 |
-|-----------------|---------|---------|---------|------|
-| `users` | `users` | `users` | `users` | `users`（无参数，保持原样） |
-| `user-info` | `user-info` | `user-info` | `user-info` | `user-info`（静态文字中的 `-`，不变） |
+| 示例路由名 | 第 1 步后 | 第 2 步后 | 第 3 步后 | 结果 |
+|---|---|---|---|---|
+| `users` | `users` | `users` | `users` | `users` |
+| `user-info` | `user-info` | `user-info` | `user-info` | `user-info` —— 静态连字符保留 |
 | `[id]` | `:id` | `:id` | `:id` | `:id` |
 | `[userId]-posts` | `:userId-posts` | `:userId-posts` | `:userId/posts` | `:userId/posts` |
 | `users-[id]` | `users-:id` | `users/:id` | `users/:id` | `users/:id` |
 | `[a]-[b]` | `:a-:b` | `:a/:b` | `:a/:b` | `:a/:b` |
 | `[org]-settings-[key]` | `:org-settings-:key` | `:org/settings-:key` | `:org/settings/:key` | `:org/settings/:key` |
 
-**核心规则：** `-` 仅当**紧邻动态参数（`:`）时**才会被转换为 `/`。纯静态文字内部的 `-`（如 `user-info`、`my-api-v2`）保持不变。不需要对静态 `-` 做任何额外处理。
+第 2 步必须先于第 3 步：`[a]-[b]` 在第 2 步就消掉了 `-:`，第 3 步已无内容可拆。`-` 只在某一侧是参数时才转换，`my-api-v2.ts` 两个连字符都保留。
 
-### 参数名校验
+### 注册顺序与优先级
 
-参数名仅允许 **ASCII 字母、数字、下划线**（`[A-Za-z0-9_]`）。去重依据是 HTTP 方法与路径形状，不是参数名：`get-[id].ts` 和 `get-[user_id].ts` 匹配相同的 URL，只保留首个成功注册的处理函数。`post-[id].ts` 的方法不同，可以并存。以下写法会被拒绝，跳过文件并打印错误日志：
+同一批候选在注册之前就完成排序，因此导入完成顺序无法影响结果（`src/load-routes.ts:70`）。比较器实现见 `src/route-order.ts`。
 
-| 非法写法 | 原因 |
-|----------|------|
-| `get-[].ts` | 空参数 |
-| `get-[a][b].ts` | 相邻参数必须用 `-` 分隔，应为 `get-[a]-[b].ts` |
-| `get-[id.ts` / `get-id].ts` | 括号不配对 |
-| `get-[user-id].ts` | 参数名含连字符，应为 `get-user-[id].ts` 或 `get-[userId].ts` |
-| `get-[v1.2].ts` | 参数名含点号 |
-| `get-[用户名].ts` | 参数名含非 ASCII 字符 |
-| `get-users-.ts` / `get--users.ts` | 路由名以 `-` 开头或结尾（边界处为空段） |
-| `GET-users.ts` | HTTP 方法前缀必须小写（会给出明确提示） |
+| 比较步骤 | 规则 | 依据 |
+|---|---|---|
+| 1 | 从左到右逐段走查。在第一个“一侧是参数、另一侧是静态”的位置，静态路径胜出 | `src/route-order.ts:22` |
+| 2 | 若该位置两边都是参数，则改为比较**下一段**，而不是参数名 | `src/route-order.ts:27` |
+| 3 | 在共享的静态位置上，第一个差异决定顺序 | `src/route-order.ts:28` |
+| 4 | 若所有共享段都并列，较短路径在前 | `src/route-order.ts:30` |
+| 5 | 若两条路径形状完全一致，由大写方法字符串决定（`DELETE` < `GET` < `PATCH` < `POST` < `PUT`） | `src/route-order.ts:42` |
+| 6 | 仍然相等时保留传入顺序 —— `autoRouter` 是扫描顺序，`staticAutoRouter` 是调用方顺序 | `src/route-order.ts:39` |
 
-目录名同样遵循该校验，且参数必须**独占整个目录段**——`[userId]/` 合法，`users[id]/`、`[a][b]/` 不合法。
+实例：左侧是 `./controllers` 中的文件，右侧是最终注册顺序：
 
-> 注：`staticAutoRouter` 的 `path` 应直接使用 Express 风格 `:param`（如 `'/api/users/:id'`），文件名的 `[param]` 语法是文件命名约定，不适用于静态路由声明。
+| 文件 | 注册顺序 |
+|---|---|
+| `get-users.ts` | 1. `GET /api/users` |
+| `get-users-[userId].ts` | 2. `GET /api/users/:userId` |
+| `get-[id].ts` | 3. `GET /api/:id` |
+| `get-[group]-settings.ts` | 4. `GET /api/:group/settings` |
 
----
+`GET /api/users/settings` 同时匹配 2 和 4；第 2 段上的静态 `users` 胜出，因此由 2 处理，参数为 `{ userId: 'settings' }`。`GET /api/teams/settings` 只匹配 4。该优先级是注册规则而不是匹配器：按首匹配分派的宿主只有在收到已排序列表时才受益，这也是要把两个目录一起排序时必须合并配置的原因。
 
-## 导出方式
+### 重复路由
 
-### 方式 1：纯函数
+| 入口 | 身份键 | 后果 | 依据 |
+|---|---|---|---|
+| Node（`autoRouter`、`staticAutoRouter`） | `routeDedupeKey(method, path)` —— 方法转大写，每个 `:param` 替换为 `:`，因此 `GET /api/:id` 与 `GET /api/:userId` 同为 `GET /api/:` | 宿主接受的第一个候选被写入 `app.$registeredRoutes`；后续候选记录 `❌ Duplicate route: <KEY> — skipped`，且不会被重复导入 | `src/route-order.ts:2`、`src/route-registration.ts:23` |
+| Node，注册失败 | 只有在宿主接受之后才写入键 | 宿主抛错或拒绝时该键仍空闲，同形状的下一个候选获得机会，失败本身不记录 | `src/route-registration.ts:44`、`:65` |
+| Node，跨安装 | 同一个 app 上的所有插件共享 `app.$registeredRoutes` | 第二次 `autoRouter` 或 `staticAutoRouter` 调用无法注册已被占用的形状 | `src/route-registration.ts:16` |
+| Worker 清单 CLI | `workerRouteKey(method, segments)` —— 方法转大写，所有冒号开头的段替换为 `:`，空段丢弃 | 警告 `⚠️  Duplicate route skipped: <KEY> (first <file>, duplicate <file>)` 并保留排序后的首个候选；`--fail-on-duplicate` 在写文件前把警告变成错误 | `src/route-order.ts:16`、`src/build-worker-manifest.ts:69` |
+| `createWorkerRouter` | 清单上使用同一个 `workerRouteKey` | 保留首个声明，调用 `onDuplicate(kept, skipped)` 或警告；`method` 与形状决定身份，因此 `/api/:id` 与 `/api/:slug` 冲突 | `src/worker-manifest.ts:72` |
 
-最简单的形式。没有元数据、没有守卫，只有 handler。
+参数名不参与身份判断：`get-[id].ts` 与 `get-[user_id].ts` 匹配相同 URL，只保留首个注册成功的处理器（`post-[id].ts` 方法不同，可以并存）。
 
-```typescript
-// controllers/get-users.ts
-export default async (ctx) => {
-  ctx.res.body = { users: [] }
-}
+### 导出形式与严格模式
+
+| 导出形式 | 示例 | `strict: true`（默认） | `strict: false` |
+|---|---|---|---|
+| 普通函数 | `export default async (ctx) => { … }` | 接受 | 接受 |
+| `createHandler` 结果 | `export default createHandler(fn, meta, middlewares)` | 接受 | 接受 |
+| 带 `handler` 函数的普通对象 | `export default { handler: fn, meta }` | **拒绝** —— `In strict mode, only functions or createHandler results are allowed` | 接受但警告 |
+
+两种模式下都适用的额外规则：
+
+| 规则 | 消息 | 依据 |
+|---|---|---|
+| 只允许默认导出 | `File can only have default export, named exports are not allowed: <names>` | `src/load-routes.ts:32` |
+| 值为假的非空默认导出是错误 | `Default export is a falsy non-null value (0), expected a function or createHandler result` | `src/load-routes.ts:24` |
+| `null` 或 `undefined` 默认导出被静默跳过（旧行为） | 无消息 | `src/load-routes.ts:22` |
+| 对象缺少函数型 `handler` 是错误 | `Exported object must contain handler function` | `src/load-routes.ts:38` |
+| 其他类型是错误 | `Unsupported export type: number` | `src/load-routes.ts:43` |
+
+```ts
+// 严格模式（默认）：拒绝普通对象
+await autoRouter({ dir: './controllers', strict: true })(app)
+
+// 非严格模式：接受，每个文件警告一次
+await autoRouter({ dir: './controllers', strict: false })(app)
 ```
 
-### 方式 2：createHandler 包装
+### 路由注册表
 
-需要为单个路由设置元数据时使用（描述、标签、自定义字段）。
+`app.$routes` 在首次注册时创建（`src/route-registration.ts:15`）：
 
-```typescript
-import { createHandler } from '@chaeco/auto-router'
-
-// 路由元数据，会透传到 app.$routes.all[i].meta
-export default createHandler(
-  async (ctx) => {
-    ctx.res.body = { success: true, data: { userId: ctx.currentUser?.id } }
-  },
-  { description: '获取当前用户信息', tags: ['Users'] }
-)
-
-// 第二个路由，换成另一组元数据
-export default createHandler(
-  async (ctx) => {
-    ctx.res.body = { success: true }
-  },
-  { description: '健康检查', tags: ['Ops'] }
-)
+```ts
+app.$routes.all   // RouteInfo[] —— 所有被接受的路由，按注册顺序
 ```
 
-`meta` 对象接受 `description` 及任意 `[key: string]: any` 自定义字段。路由不会解释它们。
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `method` | `string` | 大写 HTTP 方法 |
+| `path` | `string` | 注册路径，与传给宿主的完全一致 |
+| `meta` | 对象或 `undefined` | 传给 `createHandler` 的 `meta`，原样保留 |
 
-### 方式 3：createHandler + 路由级中间件
+注册表只记录已注册了什么，不含任何访问决策，因此认证应绑定在中间件匹配到的路由上，而不是靠读注册表判断。
 
-`createHandler` 还接受第三个可选参数 —— Koa/Hoa 风格中间件数组 `(ctx, next) => ...`，会在路由 handler **之前**执行。这是接入框架校验中间件（如 `@hoajs/zod`）的槽位：
+#### OpenAPI / Swagger
 
-```typescript
-import { z, zodValidator } from '@hoajs/zod'
-import { createHandler } from '@chaeco/auto-router'
-
-const LoginSchema = z.object({
-  username: z.string().min(1, 'username is required'),
-  password: z.string().min(1, 'password is required'),
-})
-
-export default createHandler(
-  async (ctx) => {
-    // ctx.req.body 已经被 zodValidator 校验并解析
-    ctx.res.body = { success: true }
-  },
-  { description: '用户登录' },
-  [zodValidator({ body: LoginSchema })]
-)
-```
-
-Node 将原中间件传给宿主，不转换签名；Worker 运行自己的 `(ctx, next)` 链。只在上下文一致时复用同一个中间件。
-
-### 严格模式
-
-| 设置 | 纯函数 | `createHandler()` | 普通 `{ handler, meta }` |
-|------|:---:|:---:|:---:|
-| `strict: true`（默认） | ✅ | ✅ | ❌ 拒绝 |
-| `strict: false` | ✅ | ✅ | ⚠️ 接受但警告 |
-
-**严格模式默认开启。** 它强制代码库中导出风格的一致性。仅在渐进式迁移或向下兼容时使用非严格模式。
-
-```typescript
-// 严格模式（默认）—— 拒绝普通对象
-autoRouter({ dir: './controllers', strict: true })
-
-// 非严格模式 —— 接受普通对象但显示警告
-autoRouter({ dir: './controllers', strict: false })
-```
-
----
-
-## 认证（由应用中间件执行）
-
-路由只负责注册。它**没有认证模型**：没有全局默认、没有批量规则、注册结果里也没有认证字段。
-由此有两点：
-
-- **`meta` 只是数据。** 传给 `createHandler` 的内容会原样落到 `app.$routes.all[i].meta`——
-  描述、标签、角色、审计标记皆可。缺省或空 `meta` 只表示“作者没有声明元数据”。
-- **约束由你执行。** 用应用中间件守住路由：全局用 `app.use(...)`（在
-  `await autoRouter(...)(app)` 之前安装），单条路由用 `createHandler` 的第三参数。
-
-### 全局守卫
-
-Hoa（以及 Koa 类宿主）按注册顺序执行中间件，而每条路由本身就是一个中间件，因此
-在 `autoRouter()` 之前安装的守卫会最先运行：
-
-```typescript
-app.use(async (ctx, next) => {
-  const session = await readSession(ctx.req.get('authorization'))
-  if (!session) {
-    ctx.res.status = 401
-    ctx.res.body = { error: 'Unauthorized' }
-    return
-  }
-  ctx.state.session = session
-  await next()
-})
-
-await autoRouter({ dir: './controllers', prefix: '/api' })(app)
-```
-
-### 单路由守卫
-
-`createHandler(fn, meta, middlewares)` 会把 `middlewares` 原样传给
-`app[method](path, ...middlewares, handler)`，因此只有该路由带有守卫：
-
-```typescript
-import { createHandler } from '@chaeco/auto-router'
-import { requireAdmin } from './middleware/require-admin'
-
-export default createHandler(
-  async (ctx) => {
-    ctx.res.body = await db.products.create(ctx.req.body)
-  },
-  { description: '创建商品' },
-  [requireAdmin]
-)
-```
-
-### 怎么决定哪些路由被守住
-
-中间件看到的是具体请求，不是扫描到的文件。可以按 `ctx.req.routePath`（宿主路由设置的）、
-路径前缀、或挂载的目录来判断——选适合你策略的那种。签名不同的宿主（Express、Fastify）
-同样用 `app[method](path, ...middlewares, handler)` 挂载自己的中间件。
-
-### 从路由级分类迁移
-
-0.4.0 移除了路由器的全部认证选项与认证字段。[CHANGELOG](./CHANGELOG.md) 列出了具体 API 与
-迁移步骤；简而言之：把策略搬进中间件，然后改用 `app.$routes.all` 读取路由表，不再有
-公开/受保护分组。路由的排序与注册行为与之前完全一致，只是分类没有了。
-
-配置里如果还传已删除的认证选项，0.4.1 起会在**启动时直接报错**，而不是静默忽略——丢掉守卫不该看起来像还在生效。元数据里仍写 `requiresAuth` 的只会得到一次警告，值作为普通数据保留。
-
----
-
-## 配置
-
-### 单配置
-
-```typescript
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    prefix: '/api',
-    logging: true,
-  })
-)
-```
-
-### Prefix 数组
-
-将同一控制器目录注册到多个前缀——适用于 API 版本管理或语言前缀。
-
-```typescript
-app.extend(
-  autoRouter({
-    dir: './controllers',
-    prefix: ['/api', '/v1', '/v2'],
-  })
-)
-
-// 每个路由文件被注册 3 次：
-// get-users.ts → GET /api/users、GET /v1/users、GET /v2/users
-```
-
-### 合并式配置（数组）
-
-向 `autoRouter()` 传入配置数组，在单次调用中配置多个目录。每项可有独立的 `dir`、`prefix`、`strict`、`logging`、`ignore` 和 `onLog`。
-
-```typescript
-app.extend(
-  autoRouter([
-    {
-      dir: './controllers/admin',
-      prefix: '/api/admin',
-      strict: true,
-    },
-    {
-      dir: './controllers/public',
-      prefix: '/api/public',
-      ignore: ['^__'],
-    },
-    {
-      dir: './controllers/v2',
-      prefix: ['/api/v2', '/v2'],
-    },
-  ])
-)
-```
-
-### 多次调用
-
-也可以多次调用 `autoRouter`。路由累积在 `app.$routes` 中，重复检测通过 `app.$registeredRoutes` 跨所有调用生效。
-
-```typescript
-app.extend(autoRouter({ dir: './controllers/admin', prefix: '/api/admin' }))
-app.extend(autoRouter({ dir: './controllers/client', prefix: '/api/client' }))
-```
-
-### 无前缀
-
-传入 `''`（空字符串）以注册不带前缀的路由：
-
-```typescript
-autoRouter({ dir: './controllers', prefix: '' })
-// get-users.ts → GET /users
-// get-[id].ts  → GET /:id
-```
-
----
-
-## 路由注册表
-
-加载完成后，`app.$routes` 包含所有已注册路由的元数据：
-
-```typescript
-app.$routes.all             // RouteInfo[]         — 所有已注册路由
-```
-
-`RouteInfo` 包含 `method`、`path` 和 `meta`（若通过 `createHandler` 传入则为其 `RouteMeta`）。
-
-注册表只记录已注册了什么，不包含任何访问决策——对参数化路由的认证应绑定到已匹配路由的中间件，而不是拿注册表当策略。
-
----
-
-## API 文档生成
-
-`app.$routes.all` 提供完整的路由清单，可用于生成 OpenAPI 规范、Postman 集合或其他 API 文档格式。遍历注册表并将每个 `RouteInfo` 映射到目标格式即可。
-
-### OpenAPI / Swagger
-
-```typescript
-import { autoRouter } from '@chaeco/auto-router'
-
-app.extend(autoRouter({ dir: './controllers', prefix: '/api' }))
-
-// app.listen() 后或 await app.ready()
-const spec = {
-  openapi: '3.0.0',
-  info: { title: 'My API', version: '1.0.0' },
-  paths: {},
-}
+```ts
+const spec = { openapi: '3.0.0', info: { title: 'My API', version: '1.0.0' }, paths: {} }
 
 for (const route of app.$routes.all) {
-  const path = route.path.replace(/:/g, '{').replace(/\{([^}]+)\}/g, '{$1}')
-  if (!spec.paths[path]) spec.paths[path] = {}
-
-  const operation: Record<string, any> = {
+  const path = route.path.replace(/:([A-Za-z0-9_]+)/g, '{$1}')   // /api/:id → /api/{id}
+  spec.paths[path] ??= {}
+  const operation = {
     summary: route.meta?.description ?? route.path,
     responses: { default: { description: 'Default response' } },
   }
-  // 需要 security 时，从你自己的元数据里取
   if (route.meta?.tags) operation.tags = route.meta.tags
-
   spec.paths[path][route.method.toLowerCase()] = operation
 }
 ```
 
-### Postman Collection
+本文件早前的版本写作 `route.path.replace(/:/g, '{').replace(/\{([^}]+)\}/g, '{$1}')`，会把 `/api/:id` 变成 `/api/{id` —— 花括号未闭合。上面这条单正则才是可用写法。
 
-```typescript
+#### Postman Collection
+
+```ts
 const collection = {
   info: { name: 'My API', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
   item: [],
@@ -552,130 +520,206 @@ for (const route of app.$routes.all) {
 }
 ```
 
-### Tags / 分组
+#### Tags 与分组
 
-通过 `createHandler` 的 meta 添加 tags，便于文档分组：
-
-```typescript
+```ts
 export default createHandler(
-  async (ctx) => { ctx.body = { users: [] } },
-  { description: 'List all users', tags: ['Users', 'CRUD'] }
+  async (ctx) => { ctx.res.body = { users: [] } },
+  { description: 'List all users', tags: ['Users', 'CRUD'] },
 )
 ```
 
----
+### 忽略规则
 
-## 类型安全
+`ignore` 通过把条目的 **basename** 与正则匹配来跳过文件与目录，且发生在任何名称校验之前（`src/scan-controllers.ts:90`）。
 
-`createHandler<Ctx, Res, Meta>` 的第三个类型参数可选。不指定泛型时按作者的字段推断；需要限制策略取值时传入应用接口。`AppLike<Meta>`、`AppRoutesRegistry<Meta>` 和 `RouteInfo<Meta>` 在读取时保留这些类型，不要求应用接口声明字符串索引签名。
+```ts
+await autoRouter({
+  dir: './controllers',
+  ignore: [
+    '^__',                                   // 简写：文件和目录
+    { pattern: '^_internal', type: 'dir' },  // 仅目录
+    { pattern: '-draft', type: 'file' },     // 仅文件
+  ],
+})(app)
+```
 
-`RouteHandler<TCtx, TRes>` 是条件泛型，适配不同框架：
+| 模式形式 | 类型 | 生效对象 | 说明 |
+|---|---|---|---|
+| `'^__'` | `string` | 两者 | 用 `new RegExp(pattern)` 编译；非法源在工厂调用时抛错 |
+| `/^__/` | `RegExp` | 两者 | 原样使用；`/g`、`/y` 标志在每次测试前重置，结果不会交替 |
+| `{ pattern, type }` | `IgnorePatternEntry` | `'file'`、`'dir'` 或 `'both'` | `type` 默认 `'both'`；其他取值抛错 |
 
-### 单 context 处理器（例如 Hoa）
+```text
+controllers/
+  get-users.ts        → GET /api/users
+  __helpers.ts        → 被忽略（匹配 ^__）
+  __internal/
+    get-secret.ts     → 被忽略 —— 目录匹配 ^__，整棵子树跳过
+  users/
+    __draft/
+      post-draft.ts   → 被忽略 —— 任意层级的 __ 目录都跳过
+```
 
-```typescript
-import { createHandler } from '@chaeco/auto-router'
-import type { RouteHandler } from '@chaeco/auto-router'
+| 特性 | 行为 | 依据 |
+|---|---|---|
+| 匹配目标 | 条目 basename —— 对文件是含方法前缀与扩展名的完整名称，因此 `-draft` 能匹配 `get-draft.ts`，而 `^draft` 不能 | `src/ignore.ts:85` |
+| 作用范围 | `type` 决定模式作用于文件、目录还是两者；命中的目录整体跳过，不再递归 | `src/scan-controllers.ts:90` |
+| 时机 | 在校验与导入之前，因此被忽略的文件既不会产生“Skip file”错误，也永远不会被执行 | `src/scan-controllers.ts:90` |
+| 编译 | 每份配置编译一次，供该配置展开的所有前缀共享 | `src/auto-router.ts:68` |
+| CLI | `--ignore <regex>` 可重复，始终对文件和目录生效；无法表达 `type` 不是 `'both'` 的结构化条目，所以重新生成的提示只保留普通条目 | `src/build-worker-manifest.ts:35`、`:119` |
 
-type MyContext = { body: any; params: Record<string, string> }
+非法输入在创建插件时抛出，而不是在扫描时：
 
-export default createHandler<MyContext>(
-  async (ctx) => {
-    ctx.body = { success: true }   // ctx 类型为 MyContext
+```ts
+autoRouter({ dir: './controllers', ignore: ['['] })
+// Error: Invalid ignore pattern at index 0 ("["): Unterminated character class
+
+autoRouter({ dir: './controllers', ignore: [{ pattern: '^__', type: 'folder' }] })
+// Error: Invalid ignore type at index 0 ("folder") —— expected "file", "dir" or "both"
+```
+
+### 日志
+
+| 级别 | 默认接收器 | 消息示例 |
+|---|---|---|
+| `info` | `console.log` | `🔄 Scanning controller directory: ./controllers`、`✅ GET /api/users`、`📋 Registered routes:`、`   Total: 3` |
+| `warn` | `console.warn` | `⚠️  No routes registered!`、`⚠️  Warning: Directory name "get" is an HTTP method keyword, consider renaming` |
+| `error` | `console.error` | `❌ Skip file: <path>`、`❌ Duplicate route: GET /api/: — skipped`、`❌ Failed to load route: <path>` |
+
+| 配置 | 效果 | 依据 |
+|---|---|---|
+| `logging: true`（默认） | 三个级别都输出到控制台 | `src/route-registration.ts:19` |
+| `logging: false` | 完全抑制控制台输出 | 同上 |
+| `onLog: (level, message) => void` | 该回调替代控制台接收器，无论是否设置 `logging` | 同上 |
+| `logging: false` 加 `onLog` | 只运行你的回调 —— 安静运行同时捕获错误的方式 | 同上 |
+
+```ts
+await autoRouter({
+  dir: './controllers',
+  logging: false,
+  onLog: (level, message) => {
+    if (level === 'error') errorTracker.capture(message)
   },
-  { description: 'Hoa 上下文 handler' }
-)
+})(app)
 ```
 
-### 双参数框架（Express）
+### 验证规则
 
-```typescript
-import type { Request, Response } from 'express'
+下列规则在扫描时逐条检查。违反规则会记录日志并跳过该条目，扫描继续（`src/scan-controllers.ts:127`）。
 
-export default createHandler<Request, Response>(
-  async (req, res) => {
-    res.json({ success: true })    // req: Request, res: Response
-  },
-  { description: 'Express handler' }
-)
-```
+| 规则 | 有效示例 | 无效示例 |
+|---|---|---|
+| 文件名以小写 HTTP 方法开头 | `get-users.ts` | `users-get.ts`、`GET-users.ts` |
+| 参数使用方括号 | `[userId]` | 文档语法之外的 `:userId` —— 见下方例外表 |
+| 不允许空括号 | `[id]` | `[]` |
+| 参数名是 ASCII 词字符 | `[user_id]` | `[user-id]`、`[v1.2]`、`[用户名]` |
+| 参数与静态文本用 `-` 交替分隔 | `[a]-[b]` | `[a][b]` |
+| 路由名不以 `-` 开头或结尾 | `users-[id]` | `get-users-.ts`、`get--users.ts` |
+| 目录参数占满整个段 | `[userId]/` | `users[id]/`、`[a][b]/` |
+| 只允许默认导出 | `export default async …` | `export const foo = 1` 与默认导出并存 |
+| 导出是函数或 `createHandler` 结果 | `async (ctx) => {}` | `export default 42` |
+| 目录名不是 HTTP 方法 | `controllers/users/` | `controllers/get/` —— 仅警告，仍会扫描 |
+| 无重复的方法加形状 | — | 两个文件都映射到 `GET /api/users` |
+| `.d.ts` 文件永不成为路由 | — | `types.d.ts` 无消息跳过 |
+| 非方法文件永不成为路由 | `get-users.ts` | `helpers.ts` 作为非法文件名跳过 |
 
-`RouteMeta` 支持自定义扩展：
+已核对 `src/` 的已知例外：
 
-```typescript
-export default createHandler(
-  async (ctx) => { ... },
-  {
-    description: '获取用户信息',
-    description: '获取用户信息',
-    rateLimit: 100,            // 自定义字段
-    roles: ['admin', 'user'],  // 自定义字段
-  }
-)
-```
+| 输入 | 结果 | 依据 |
+|---|---|---|
+| `get-.ts` | 被接受；行为与 `get.ts` 完全一致（空路由名跳过校验） | `src/validation.ts:53`、`src/scan-controllers.ts:133` |
+| `get-:id.ts` | 被接受；`:` 不参与校验，路径为 `/api/:id` —— 随后宿主会把它当参数处理。需要文件系统允许名称含 `:`；Windows 上无法创建该文件 | `src/parse-route.ts:47` |
+| `get-*.ts` | 被接受；`*` 成为字面段 `/api/*`。需要文件系统允许名称含 `*`；Windows 上无法创建该文件 | 同上 |
+| 目录中的 `index.js` | 作为非法文件名跳过；没有目录索引规则 | `src/validation.ts:49` |
+| 默认导出为 null/undefined 的文件 | 静默跳过，无错误 | `src/load-routes.ts:22` |
 
----
+### 认证由应用中间件执行
 
-## 参数校验
+路由器只注册路由。它没有认证模型：没有全局默认、没有批量模式覆盖，注册结果里也没有认证字段。
 
-auto-router **不提供参数校验** — 所有路由参数都是字符串，需在 handler 内自行校验。
+| 推论 | 细节 |
+|---|---|
+| `meta` 是惰性数据 | 传给 `createHandler` 的内容原样落到 `app.$routes.all[i].meta` —— 描述、标签、角色、审计标记皆可。缺省或空 `meta` 只表示作者没有声明 |
+| 约束由你执行 | 用应用中间件守住路由：全局用 `app.use(...)`（在 `await autoRouter(...)(app)` 之前安装），单条路由用 `createHandler` 的第三参数 |
 
-#### 路径参数校验
+#### 全局守卫
 
-```typescript
-// controllers/users/[userId]/posts/get-[id].ts
-export default createHandler(async (ctx: any) => {
-  const { userId, id } = ctx.params
+Hoa（以及 Koa 类宿主）按注册顺序执行中间件，而每条路由本身就是一个中间件，因此在 `autoRouter()` 之前安装的守卫最先运行：
 
-  // 1. 检查参数存在
-  if (!userId || !id) {
-    ctx.res.status = 400
-    ctx.res.body = { error: 'Missing required parameters' }
+```ts
+app.use(async (ctx, next) => {
+  const session = await readSession(ctx.req.get('authorization'))
+  if (!session) {
+    ctx.res.status = 401
+    ctx.res.body = { error: 'Unauthorized' }
     return
   }
+  ctx.state.session = session
+  await next()
+})
 
-  // 2. 类型转换与校验
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
+```
+
+#### 单路由守卫
+
+`createHandler(fn, meta, middlewares)` 会把 `middlewares` 原样传给 `app[method](path, ...middlewares, handler)`，因此只有该路由带着守卫：
+
+```ts
+import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from './middleware/require-admin'
+
+export default createHandler(
+  async (ctx) => { ctx.res.body = await db.products.create(ctx.req.body) },
+  { description: 'Create a product' },
+  [requireAdmin],
+)
+```
+
+#### 怎么决定哪些路由被守住
+
+中间件看到的是具体请求，不是扫描到的文件。可以按 `ctx.req.routePath`（宿主路由设置的）、路径前缀、或挂载的目录来判断。签名不同的宿主（Express、Fastify）同样用 `app[method](path, ...middlewares, handler)` 挂载自己的中间件。
+
+#### 从路由级分类迁移
+
+0.4.0 移除了路由器的全部认证选项与认证字段；[CHANGELOG](./CHANGELOG.md) 列出了具体 API 与迁移步骤。简而言之：把策略搬进中间件，然后改用 `app.$routes.all` 读取路由表，不再有公开与受保护分组。路由的排序与注册行为与之前完全一致。
+
+| 0.4.0 移除的内容 | 替代方式 |
+|---|---|
+| `defaultRequiresAuth`、`forcePublic`、`forceProtected` | 注册前用 `app.use(...)` 安装守卫，或把中间件传给 `createHandler` |
+| `meta.requiresAuth` 与 `Pick<RouteMeta, 'requiresAuth'>` 类型 | 声明你自己的字段，如 `{ access: 'member' }`，从注册表读取 |
+| `app.$routes.publicRoutes` 与 `protectedRoutes` | 按自己的元数据过滤 `app.$routes.all` |
+
+0.4.1 起，配置里若仍传已删除的认证选项会在启动时直接抛错，而不是静默忽略，所以丢掉的守卫不会看起来仍在生效。元数据里仍写 `requiresAuth` 时每个进程警告一次，值作为普通数据保留（`src/removed-auth.ts`）。
+
+### Handler 内的参数与请求体校验
+
+本包不校验请求数据。每个路径参数都是字符串，请求体是宿主解析出的内容。
+
+| 输入 | 来源 | 建议 |
+|---|---|---|
+| 路径参数 | 宿主（Hoa 上为 `ctx.req.params`）或 Worker 上的 `ctx.params` | 在 handler 内检查存在性与取值范围 |
+| 请求体 | 宿主解析结果，如 `ctx.req.body` | 使用前校验结构，或安装校验中间件 |
+
+```ts
+// controllers/users/[userId]/posts/get-[id].ts
+export default createHandler(async (ctx: any) => {
+  const { userId, id } = ctx.req.params
+
   const userIdNum = Number(userId)
   const postIdNum = Number(id)
-
-  if (isNaN(userIdNum) || isNaN(postIdNum) || userIdNum <= 0 || postIdNum <= 0) {
+  if (!Number.isInteger(userIdNum) || !Number.isInteger(postIdNum) || userIdNum <= 0 || postIdNum <= 0) {
     ctx.res.status = 400
     ctx.res.body = { error: 'Invalid parameter format', details: 'must be positive integers' }
     return
   }
-
-  // proceed with userIdNum and postIdNum
+  ctx.res.body = { userId: userIdNum, postId: postIdNum }
 })
 ```
 
-#### 请求体校验
-
-```typescript
-// POST /api/users/:userId/posts — 创建帖子
-export default createHandler(async (ctx: any) => {
-  const body = ctx.req?.body ?? {}
-
-  const errors: string[] = []
-  if (!body.title || typeof body.title !== 'string' || body.title.trim() === '') {
-    errors.push('title is required and must be a non-empty string')
-  }
-  if (body.content !== undefined && typeof body.content !== 'string') {
-    errors.push('content must be a string if provided')
-  }
-
-  if (errors.length > 0) {
-    ctx.res.status = 400
-    ctx.res.body = { error: 'Validation failed', details: errors }
-    return
-  }
-
-  // proceed with body.title
-})
-```
-
-#### 推荐：zod schema 校验
-
-```typescript
+```ts
+// handler 内用 zod 校验请求体
 import { z } from 'zod'
 
 const PostSchema = z.object({
@@ -690,225 +734,162 @@ export default createHandler(async (ctx: any) => {
     ctx.res.body = { error: 'Validation failed', details: result.error.flatten() }
     return
   }
-
-  const { title, content } = result.data
-  // proceed...
+  ctx.res.body = result.data
 })
 ```
 
-#### 路由参数 zod 校验
+```ts
+// 用路由级中间件校验（@hoajs/zod），在 handler 之前执行
+import { z, zodValidator } from '@hoajs/zod'
+import { createHandler } from '@chaeco/auto-router'
 
-```typescript
-import { z } from 'zod'
-
-const ParamsSchema = z.object({
-  userId: z.string().regex(/^\d+$/, 'userId must be numeric'),
-  id: z.string().regex(/^\d+$/, 'id must be numeric'),
+const LoginSchema = z.object({
+  username: z.string().min(1, 'username is required'),
+  otp: z.string().length(6, 'otp must be 6 digits'),
 })
 
-export default createHandler(async (ctx: any) => {
-  const paramsResult = ParamsSchema.safeParse(ctx.params)
-  if (!paramsResult.success) {
-    ctx.res.status = 400
-    ctx.res.body = { error: 'Invalid URL parameters', details: paramsResult.error.flatten() }
-    return
-  }
-
-  const { userId, id } = paramsResult.data
-  // userId and id are now strings matching /^\d+$/
-})
-```
-
----
-
-## 日志
-
-### 默认：所有级别输出到控制台
-
-```typescript
-autoRouter({ dir: './controllers' })
-// info → console.log、warn → console.warn、error → console.error
-```
-
-### 自定义日志接收器
-
-设置 `onLog` 后，控制台输出被完全替代——回调函数处理所有日志级别。
-
-```typescript
-autoRouter({
-  dir: './controllers',
-  onLog: (level, message) => {
-    myLogger[level](message)
+export default createHandler(
+  async (ctx: any) => {
+    ctx.res.body = { success: true, username: ctx.req.body.username }
   },
-})
+  { description: 'User login' },
+  [zodValidator({ body: LoginSchema })],
+)
 ```
 
-### 静默模式
+### 类型安全
 
-```typescript
-autoRouter({ dir: './controllers', logging: false })
-// 无控制台输出（info、warn 和 error 全部抑制）
+`createHandler<TCtx, TRes, TMeta>` 有三个可选泛型：上下文、响应对象（单参数 handler 保持 `void`）与元数据类型。
+
+| 泛型 | 默认值 | 作用 |
+|---|---|---|
+| `TCtx` | `any` | handler 第一个参数的类型 |
+| `TRes` | `void` | 不是 `void` 时，handler 形态变为 `(req, res)` 而不是 `(ctx)` |
+| `TMeta` | `RouteMeta` | 元数据类型；推断保留自定义字段，`AppLike<Meta>`、`AppRoutesRegistry<Meta>`、`RouteInfo<Meta>` 在读取时保留这些类型，且不要求索引签名 |
+
+```ts
+// 单 context handler（Hoa）
+type MyContext = { body: unknown; params: Record<string, string> }
+
+export default createHandler<MyContext>(
+  async (ctx) => { ctx.body = { success: true } },
+  { description: 'Hoa context handler' },
+)
 ```
 
-### 静默但捕获错误
+```ts
+// 双参数 handler（Express）
+import type { Request, Response } from 'express'
 
-```typescript
-autoRouter({
-  dir: './controllers',
-  logging: false,
-  onLog: (level, message) => {
-    if (level === 'error') errorTracker.capture(message)
-  },
-})
+export default createHandler<Request, Response>(
+  async (req, res) => { res.json({ success: true }) },
+  { description: 'Express handler' },
+)
 ```
 
----
-
-## 忽略
-
-通过正则匹配条目**名称**，在扫描时跳过文件或文件夹——适用于排除辅助文件、草稿控制器或 `__` 开头的脚手架目录，避免它们被当作路由。
-
-```typescript
-autoRouter({
-  dir: './controllers',
-  ignore: ['^__'], // 忽略所有名称以 `__` 开头的文件或文件夹
-})
+```ts
+// 自定义元数据字段会保留到 app.$routes.all[i].meta
+export default createHandler(
+  async (ctx) => { ctx.res.body = { ok: true } },
+  { description: 'Get user profile', rateLimit: 100, roles: ['admin', 'user'] },
+)
 ```
 
-模式支持正则字符串、`RegExp` 实例或 `{ pattern, type }` 对象，匹配每个条目的**名称（basename）**。默认每个模式对文件和文件夹**都生效**；可通过 `type` 限定范围：
+`RouteHandler<TCtx, TRes>` 是条件类型：`TRes` 为 `void` 时是 `(ctx) => any`，否则是 `(req, res) => any`。
 
-```typescript
-ignore: [
-  '^__',                                      // 简写——文件和文件夹
-  { pattern: '^_internal', type: 'dir' },     // 仅文件夹
-  { pattern: '-draft', type: 'file' },        // 仅文件
-]
-```
+### 无文件系统访问的运行时
 
-`type` 取值 `'file' | 'dir' | 'both'`（默认 `'both'`）。因为 `^__` 匹配的是文件夹名本身，所以 `__` 开头的文件夹在**任意层级**都会被跳过——命中的文件夹整体跳过，其内部内容一并忽略。文件模式匹配**完整文件名**——含 method 前缀和扩展名——因此 `get-draft.ts` 匹配 `-draft`，而不是 `^draft`。
+`autoRouter` 需要 `fs` 与动态 `import()`，边缘运行时和部分打包构建不提供这些能力。两个入口覆盖该场景。
 
-```
-controllers/
-  get-users.ts        → GET /api/users
-  __helpers.ts        → 被忽略（匹配 ^__）
-  __internal/
-    get-secret.ts     → 被忽略——文件夹匹配 ^__，整棵子树跳过
-  users/
-    __draft/
-      post-draft.ts   → 被忽略——任意层级的 __ 文件夹都被跳过
-```
+#### staticAutoRouter
 
-被忽略的条目在**校验之前**就被跳过，因此不会产生 "Skip file" 错误日志。非法正则或 `type` 在插件创建时抛错：
+自行导入 handler，并把路由声明为数据；任意打包工具都能跟进。
 
-```typescript
-autoRouter({ dir: './controllers', ignore: ['['] })
-// ❌ 错误:Invalid ignore pattern at index 0 ("["): Unterminated character class
-autoRouter({ dir: './controllers', ignore: [{ pattern: '^__', type: 'folder' }] })
-// ❌ 错误:Invalid ignore type at index 0 ("folder"): expected "file", "dir" or "both"
-```
-
-> Cloudflare Workers 的 `auto-router-build-manifest` CLI 支持可重复的 `--ignore <正则>` 参数（始终对文件和文件夹生效）。
-
----
-
-## 验证规则
-
-auto-router 在扫描时校验每个文件，**跳过**无效文件（记录错误）而不中止。目录中的其余文件继续被扫描。
-
-| 规则 | 有效示例 | 无效示例 |
-|------|----------|----------|
-| 文件名以 HTTP 方法开头 | `get-users.ts` | `users-get.ts` |
-| 参数使用方括号语法 | `[userId]` | `:userId` |
-| 不允许空括号 | `[id]` | `[]` |
-| 只允许默认导出 | `export default async ...` | `export const foo = 1` + default |
-| 导出必须是函数或 `createHandler()` 结果 | `async (ctx) => {}` | `export default 42` |
-| 目录名不能是 HTTP 方法 | `controllers/users/` | `controllers/get/` ⚠️ |
-| 跨实例无重复路由 | — | 两个文件映射到 `GET /api/users` |
-| `.d.ts` 文件被忽略 | — | `types.d.ts` 静默跳过 |
-
----
-
-## 最佳实践
-
-### 推荐做法 ✅
-
-- **使用目录嵌套**表达资源层级 — `users/[userId]/posts/get.ts` 优于 `get-users-[userId]-posts.ts`
-- **使用 `[dirName]` 动态目录**处理父资源参数 — 保持文件名短小
-- 路由需要元数据或自己的中间件时，**使用 `createHandler()`**
-- 管理后台/敏感区域用**一条中间件守卫**覆盖（按路径前缀或 `ctx.req.routePath` 判断）
-- 使用 **`strict: true`**（默认值）— 强制一致的导出风格
-
-### 不推荐做法 ❌
-
-- **不要**将深层资源树压扁为长文件名 — 3 个以上连字符 → 改用目录
-- **不要**在路由文件中放复杂业务逻辑 — 它们是入口，不是业务层
-- **不要**在同一目录混用导出风格 — 选择一种并用 `strict: true` 强制执行
-- **不要**重构控制器目录后忘记更新中间件的路径规则
-- **不要**在配置的 `dir` 之外创建控制器文件 — 它们不会被扫描
-
----
-
-## 无文件系统访问的运行时
-
-标准 `autoRouter` 依赖 `fs` + 动态 `import()`，这在边缘运行时（Cloudflare Workers、Deno Deploy 等）和打包后的 Node.js 应用中不可用。提供两种解决方案：
-
-### staticAutoRouter
-
-手动导入 handler 并以数据形式声明路由——适用于任意打包工具。
-
-```typescript
+```ts
 import { staticAutoRouter } from '@chaeco/auto-router'
-
-// 静态导入 — 适用于任意打包工具（esbuild、webpack、rolldown 等）
 import getUsers from './controllers/get-users'
 import getUserById from './controllers/get-[id]'
 import postLogin from './controllers/post-login'
 
-app.extend(
-  staticAutoRouter({
-    routes: [
-      { method: 'get',  path: '/api/users',  handler: getUsers },
-      { method: 'get',  path: '/api/:id',    handler: getUserById },
-      { method: 'post', path: '/api/login',  handler: postLogin },
-    ],
-    logging: false,
-  })
-)
+await staticAutoRouter({
+  routes: [
+    { method: 'get', path: '/api/users', handler: getUsers },
+    { method: 'get', path: '/api/:id', handler: getUserById },
+    { method: 'post', path: '/api/login', handler: postLogin },
+  ],
+  logging: false,
+})(app)
 ```
 
-`staticAutoRouter` 支持与 `autoRouter` 相同、除扫描以外的选项：`logging` 和 `onLog`。路由校验（重复检测、注册表填充）完全一致。
+它保留 `logging` 与 `onLog`；路由校验、重复检测与注册表填充与 `autoRouter` 行为一致。路径必须写成 Express 形式 —— 带方括号的 `'/api/[id]'` 会被拒绝并提示 `use Express-style :param`（`src/static-router.ts:52`）。
+
+#### 为什么 Workers 不用 staticAutoRouter
+
+`staticAutoRouter` 面向通过 `app.get(path, handler)` 注册的框架中间件宿主。Workers 暴露的是 Web Platform 标准的 `fetch(request, env, ctx)` —— 没有中间件栈，也没有 `app` 对象。`createWorkerRouter` 匹配该签名。
+
+### 构建时清单 CLI
+
+签名：`auto-router-build-manifest <controllersDir> <outputFile> [options]`。Worker 清单的构建时生成器（`bin`：`auto-router-build-manifest`，实现见 `src/build-worker-manifest.ts`）。
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `<controllersDir>` | `string`（位置参数） | 是 | — | 要扫描的目录，使用与运行时插件相同的扫描器 |
+| `<outputFile>` | `string`（位置参数） | 是 | — | 清单路径；父目录会自动创建 |
+| `--prefix` | `string` | 否 | `'/api'` | 前置到每个发现路径；结尾斜杠会被去掉 |
+| `--ext` | `string` | 否 | `'ts'` | 接受的文件扩展名；见下方扩展名表 |
+| `--ignore` | `string` | 否 | — | 可重复的 basename 正则，始终对文件和目录生效 |
+| `--fail-on-duplicate` | 开关 | 否 | 关闭 | 两个文件共享同一方法与路径形状时，在写文件之前抛错 |
+
+| `--ext` 取值 | 接受的文件 | 依据 |
+|---|---|---|
+| `ts`（默认） | `*.ts`，`*.d.ts` 除外 | `src/scan-controllers.ts:44` |
+| `js` | `*.js` | 同上 |
+| 其他任意字符串 | `*.<该值>`，`*.d.ts` 除外 | 同上 |
+| `both` | `*.ts`（`*.d.ts` 除外）加 `*.js` —— 运行时插件的默认值，不是 CLI 的默认值 | `src/scan-controllers.ts:45`、`src/scan-controllers.ts:157` |
+
+**返回** —— 写入一个 TypeScript 文件，并打印 `✅ Generated: <绝对路径>`。
+
+**抛出** —— 带 `--fail-on-duplicate` 时的 `Duplicate route: <KEY> (first <file>, duplicate <file>)`；目录不可用时的 `Failed to scan directory: <message>`；缺值时的 `--ignore requires a regex pattern`；位置参数少于两个时打印用法行。每次失败都打印 `❌ Error: …` 并以状态 1 退出（`src/build-worker-manifest.ts:122`、`:132`、`:151`、`:160`）。
+
+```bash
+npx auto-router-build-manifest ./controllers ./worker-routes.ts --prefix /api
+cat ./worker-routes.ts
+```
+
+```ts
+// AUTO-GENERATED by @chaeco/auto-router build-worker-manifest
+// Do not edit manually.
+// Regenerate: npx auto-router-build-manifest ./controllers ./worker-routes.ts --prefix /api
+
+import type { WorkerManifestRoute } from '@chaeco/auto-router/worker-manifest'
+import handler_get_users from "./controllers/get-users"
+import handler_post_login from "./controllers/post-login"
+import handler_get_id from "./controllers/get-[id]"
+
+export const routes: WorkerManifestRoute[] = [
+  { pattern: "/api/login", method: "POST", handler: handler_post_login },
+  { pattern: "/api/users", method: "GET", handler: handler_get_users },
+  { pattern: "/api/:id", method: "GET", handler: handler_get_id },
+]
+```
+
+条目按与运行时相同的排序顺序输出，导入别名是文件路径中所有非字母数字字符替换成 `_` 的结果，导入语句不写扩展名，交给打包工具解析。
 
 ### Cloudflare Workers
 
-Cloudflare Workers 需要不同的方式：它们使用 Web Platform 的 `fetch(request, env, ctx)` 签名，而非框架中间件。使用**构建时 CLI** + **`createWorkerRouter`** 来支持 Workers。
+Cloudflare Workers 使用 `fetch(request, env, ctx)` 签名而不是框架中间件，因此路由列表在构建时生成，由 `createWorkerRouter` 消费。
 
 #### 步骤 1：构建时生成清单
-
-CLI 扫描控制器目录，生成包含导入和路由定义的静态 TypeScript 文件：
 
 ```bash
 npx auto-router-build-manifest ./controllers ./worker-routes.ts --prefix /api
 ```
 
-生成 `worker-routes.ts`：
+它用与 Node 插件相同的扫描器扫描目录，并写出导入语句与路由条目；选项与退出码见 [CLI 契约](#构建时清单-cli)。
 
-```typescript
-// AUTO-GENERATED by @chaeco/auto-router build-manifest
-import type { WorkerManifestRoute } from '@chaeco/auto-router/worker-manifest'
-import handler_get_users from './controllers/get-users'
-import handler_get_id from './controllers/get-[id]'
-import handler_post_login from './controllers/post-login'
+#### 步骤 2：在 Worker 中使用 createWorkerRouter
 
-export const routes: WorkerManifestRoute[] = [
-  { pattern: '/api/:id', method: 'GET', handler: handler_get_id },
-  { pattern: '/api/login', method: 'POST', handler: handler_post_login },
-  { pattern: '/api/users', method: 'GET', handler: handler_get_users },
-]
-```
-
-#### 步骤 2：在 Worker 中使用 `createWorkerRouter`
-
-```typescript
+```ts
 import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
 import { routes } from './worker-routes'
 
@@ -919,129 +900,45 @@ interface Env {
 
 const router = createWorkerRouter<Env>({
   routes,
-  notFound: (req, env, ctx) => new Response('Not Found', { status: 404 }),
-  onError: (err, req, env, ctx) => {
+  notFound: () => new Response('Not Found', { status: 404 }),
+  onError: (err) => {
     console.error('Handler error:', err)
     return new Response('Internal Server Error', { status: 500 })
-  }
+  },
 })
 
-export default {
-  fetch: router.fetch
-}
+export default { fetch: router.fetch }
 ```
 
-#### Workers 的 Handler 签名
+#### Handler 签名
 
-Workers handler 接收单个 `WorkerRouteContext` 参数（不是 Express 的 `req, res`）：
+Worker handler 接收单个 `WorkerRouteContext`，不是 `(req, res)`：
 
-```typescript
+```ts
 import type { WorkerRouteContext } from '@chaeco/auto-router/worker-manifest'
 
-// controllers/get-users.ts
-export default async (ctx: WorkerRouteContext<Env>) => {
-  const users = await ctx.env.KV.get('users')
-  return { users: JSON.parse(users || '[]') }
-}
-
-// controllers/get-[id].ts
 export default async (ctx: WorkerRouteContext<Env>) => {
   const { id } = ctx.params
-  return { id, user: await fetchUser(id) }
+  return { id, user: await fetchUser(id) }        // 普通对象 → JSON 响应
 }
 
-// controllers/post-login.ts
 export default async (ctx: WorkerRouteContext<Env>) => {
-  const body = await ctx.req.json()
-  const token = await createToken(body.email, ctx.env.DATABASE_URL)
+  const token = ctx.req.headers.get('Authorization')
   return new Response(JSON.stringify({ token }), {
     status: 200,
-    headers: { 'Content-Type': 'application/json' }
+    headers: { 'Content-Type': 'application/json' },
   })
 }
 ```
 
-**Context 结构：**
-
-```typescript
-interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
-  req: Request                          // Web Platform Request
-  env: TEnv                             // Worker 环境绑定（KV、D1、secrets）
-  ctx: TCtx                             // ExecutionContext (waitUntil、passThroughOnException)
-  params: Record<string, string>        // 路由参数（:id、:userId 等，保留原始大小写）
-  res: {                                // 响应构建器（最终结果为空时使用其正文）
-    status: number
-    headers: Record<string, string>
-    body: string | ArrayBuffer | ReadableStream | null
-  }
-}
-```
-
-**中间件返回值：** 每层最多调用一次 `next()`，必须 `await` 或 `return`。第二次调用拒绝，不会再次执行下游。不调用会短路。仅 `await next()` 会透传下游结果；显式返回值优先（包括 `false` 或 `0`）。`Response` 原样返回，不合并 `ctx.res`；其他非空值使用最终的状态和响应头序列化为 JSON。显式返回 `null` 或整条链无返回值，则使用最终的 `ctx.res`（包括正文）。
-
-**响应处理：**
-
-Handler 可以通过三种方式返回数据（按顺序检查）：
-
-1. **直接返回 `Response`** → 原样使用
-2. **返回任意非 null/undefined 值** → 自动序列化为 JSON
-3. **返回 `undefined`** → 序列化 `ctx.res` 构建器
-
-```typescript
-// 方式 1：直接返回 Response（完全控制）
-export default async (ctx) => {
-  return new Response('Hello', { status: 200, headers: { 'X-Custom': 'value' } })
-}
-
-// 方式 2：返回普通对象（自动转 JSON）
-export default async (ctx) => {
-  return { users: ['Alice', 'Bob'] }  // → JSON 响应，Content-Type: application/json
-}
-
-// 方式 3：修改 ctx.res（底层方式）
-export default async (ctx) => {
-  ctx.res.status = 201
-  ctx.res.headers['X-Custom'] = 'value'
-  ctx.res.body = 'Created'
-  // 返回 undefined 触发 ctx.res 序列化
-}
-```
-
-#### CLI 选项
-
-```bash
-npx auto-router-build-manifest <controllersDir> <outputFile> [options]
-```
-
-| 选项 | 默认值 | 说明 |
-|------|--------|------|
-| `--prefix` | `/api` | 路由前缀 |
-| `--ext` | `ts` | 要扫描的文件扩展名（`ts` 或 `js`） |
-| `--ignore` | — | 可重复；按名称正则忽略文件或目录 |
-| `--fail-on-duplicate` | 关闭 | 发现同形路由时报错，不写文件 |
-
-**示例：**
-
-```bash
-# 默认：扫描 .ts 文件，前缀 /api
-npx auto-router-build-manifest ./controllers ./worker-routes.ts
-
-# 自定义前缀
-npx auto-router-build-manifest ./controllers ./routes.ts --prefix /v1
-
-# 扫描 .js 文件而非 .ts
-npx auto-router-build-manifest ./controllers ./routes.js --prefix /api --ext js
-```
+**中间件返回值。** 每层最多调用一次 `next()`，必须 `await` 或 `return` 它；第二次调用会拒绝且不重复执行下游。不调用会短路整条链。仅 `await` 而不 `return` 会透传下游结果，显式返回值优先（包括 `false` 或 `0`）。`Response` 原样使用，不与 `ctx.res` 合并。其他非空值使用最终状态与响应头，正文为 JSON。显式 `null`，或整条链没有产生值，则使用最终的 `ctx.res`（含正文）。
 
 #### Workers 中的权限
 
-`createWorkerRouter` 没有任何认证模型：没有全局默认、没有批量规则。与 Node 入口一样，它只做路由——handler 直接拿到包含 secrets/KV/D1 的 `env`，访问控制属于应用代码（handler 内部或包装中间件）：
+`createWorkerRouter` 没有认证模型。handler 直接拿到含 secrets、KV、D1 的 `env`，访问控制属于应用代码 —— handler 内部或包装函数中：
 
-```typescript
-// 包装器模式实现权限
-function requireAuth<TEnv>(
-  handler: (ctx: WorkerRouteContext<TEnv>) => Promise<any>
-) {
+```ts
+function requireAuth<TEnv>(handler: (ctx: WorkerRouteContext<TEnv>) => Promise<unknown>) {
   return async (ctx: WorkerRouteContext<TEnv>) => {
     const token = ctx.req.headers.get('Authorization')?.replace('Bearer ', '')
     if (!token || !(await verifyToken(token, ctx.env))) {
@@ -1051,29 +948,20 @@ function requireAuth<TEnv>(
   }
 }
 
-// 使用
-export default requireAuth(async (ctx) => {
-  return { secret: 'data' }
-})
+export default requireAuth(async (ctx) => ({ secret: 'data' }))
 ```
-
-#### 为什么不在 Workers 中使用 `staticAutoRouter`？
-
-`staticAutoRouter` 设计用于**框架中间件**（Hono、Koa、Express），这些框架使用 `app.get(path, handler)` 注册。Workers 使用 Web Platform 标准定义的 **`fetch(req, env, ctx)` 签名**——没有中间件栈，没有 `app` 对象。`createWorkerRouter` 匹配此签名，并提供针对 Workers 执行模型优化的零依赖路由。
 
 #### 性能特征
 
-匹配按顺序线性扫描，构造清单与请求分派分开。见[可复现的实测基线](docs/benchmarks.md)：分别测 Node 扫描/注册与 Worker 首条、末条和未命中，不设通用路由数上限。
+匹配对排序后的清单做线性扫描，首个匹配不会遍历剩余声明。[可复现的实测基线](./docs/benchmarks.md)覆盖 Node 扫描与注册，以及 Worker 的首次、末次与未命中分派及其测试条件；路由数量本身不是延迟预算。
 
 #### 部署示例
 
-完整 Workers 项目结构：
-
-```
+```text
 my-worker/
 ├── src/
 │   ├── index.ts              # Worker 入口
-│   ├── worker-routes.ts      # 生成的清单（gitignore 或提交）
+│   ├── worker-routes.ts      # 生成的清单（提交或忽略）
 │   └── controllers/
 │       ├── get-users.ts
 │       ├── get-[id].ts
@@ -1083,7 +971,7 @@ my-worker/
 └── tsconfig.json
 ```
 
-**wrangler.toml：**
+`wrangler.toml`：
 
 ```toml
 name = "my-api"
@@ -1093,17 +981,13 @@ compatibility_date = "2024-01-01"
 [build]
 command = "npm run build"
 
-# 环境变量（secrets 通过 `wrangler secret put` 设置）
 [vars]
 ENVIRONMENT = "production"
 
-# KV、D1、R2 绑定（按需）
 [[kv_namespaces]]
 binding = "CACHE"
 id = "your-kv-namespace-id"
 ```
-
-**package.json scripts：**
 
 ```json
 {
@@ -1115,8 +999,8 @@ id = "your-kv-namespace-id"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240806.0",
-    "wrangler": "^3.60.0",
-    "typescript": "^5.5.0"
+    "typescript": "^5.5.0",
+    "wrangler": "^3.60.0"
   },
   "dependencies": {
     "@chaeco/auto-router": "^0.4.1"
@@ -1124,49 +1008,13 @@ id = "your-kv-namespace-id"
 }
 ```
 
-**src/index.ts：**
-
-```typescript
-import { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
-import { routes } from './worker-routes'
-
-export interface Env {
-  CACHE: KVNamespace
-  DATABASE_URL: string
-}
-
-const router = createWorkerRouter<Env>({
-  routes,
-  notFound: (req) => new Response(`Not Found: ${new URL(req.url).pathname}`, { status: 404 }),
-  onError: (err, req) => {
-    console.error('Request failed:', err)
-    return new Response('Internal Server Error', { status: 500 })
-  }
-})
-
-export default {
-  fetch: router.fetch
-}
-```
-
-**部署流程：**
-
 ```bash
-# 1. 生成路由清单
-npm run build:routes
-
-# 2. 本地测试
-npm run dev
-# → http://localhost:8787
-
-# 3. 部署到生产环境
-npm run deploy
-# → https://my-api.your-subdomain.workers.dev
+npm run build:routes   # 1. 重新生成清单
+npm run dev            # 2. 在本地 http://localhost:8787 测试
+npm run deploy         # 3. 发布
 ```
 
-**文件变更时自动重新生成清单：**
-
-为开发环境添加 `watch` 脚本：
+文件变更时自动重新生成，添加 watcher：
 
 ```json
 {
@@ -1177,142 +1025,110 @@ npm run deploy
 }
 ```
 
----
+### 配置形式与批次
 
-## API 参考
+| 形式 | 调用 | 批次语义 |
+|---|---|---|
+| 单配置 | `autoRouter({ dir, prefix })` | 一个批次：该目录的所有路由一起排序 |
+| 前缀数组 | `autoRouter({ dir, prefix: ['/api', '/v1'] })` | 一个批次。每个前缀展开为独立配置，`ignore` 模式只编译一次供它们共享 |
+| 合并数组 | `autoRouter([cfgA, cfgB])` | 跨所有条目与所有前缀的一个批次 —— 这是把两个目录一起排序的方式 |
+| 多次调用 | `autoRouter(cfgA)(app)` 后 `autoRouter(cfgB)(app)` | 两个批次；宿主保留自身顺序，因此 A 批次的路由可能遮蔽 B 批次中的路由 |
+| 数组条目缺少 `dir` | `autoRouter([{ prefix: '/internal' }])` | 与单配置一样回退到 `'./controllers'` |
+| 前缀 `''` | `autoRouter({ dir, prefix: '' })` | 路由不带前缀注册 |
 
-### `autoRouter(options)`
+展开后的每份配置在字段缺省时取 `dir: './controllers'`、`prefix: '/api'`、`strict: true`、`logging: true`（`src/auto-router.ts:74`）。长度大于 1 的前缀在展开前会去掉一个结尾斜杠（`src/auto-router.ts:73`）。
 
-工厂函数。返回异步插件函数 `(app) => Promise<void>`，用于 `app.extend()`。
+### 最佳实践
 
-**选项：**
+| 推荐 | 而不是 |
+|---|---|
+| 用目录嵌套表达资源层级：`users/[userId]/posts/get.ts` | `get-users-[userId]-posts.ts` |
+| 用 `[dirName]` 动态目录承载父资源参数 | 把每个参数都塞进文件名的长文件 |
+| 路由需要元数据或自己的中间件时用 `createHandler` | 在文件里临时包一层处理器 |
+| 把访问规则放进中间件 —— 默认用 `app.use()`，单条路由用 `createHandler` 第三参数 | 在请求期读取 `app.$routes.all` 判断访问 |
+| handler 保持轻薄，业务逻辑交给 service 层 | 在路由文件中写业务逻辑 |
+| 保持 `strict: true`（默认）并在同一目录只用一种导出风格 | 混用风格，非严格模式只是容忍它 |
 
-| 选项 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `dir` | `string` | `'./controllers'` | 控制器目录路径 |
-| `prefix` | `string \| string[]` | `'/api'` | 路由前缀；传 `''` 表示无前缀 |
-| `strict` | `boolean` | `true` | 严格导出校验 |
-| `logging` | `boolean` | `true` | 控制台日志输出 |
-| `onLog` | `(level, message) => void` | — | 自定义日志接收器 |
+| 避免 | 原因 |
+|---|---|
+| 把深层资源树压平成超长文件名 | 超过三个连字符后名称不再可读，应改用目录 |
+| 在配置的 `dir` 之外创建控制器文件 | 它们永远不会被扫描 |
+| 控制器移动后忘记更新中间件路径规则 | 中间件匹配具体请求路径，不是文件 |
+| 手改 `dist/` 或 `worker-routes.ts` | `dist/` 来自 `npm run build`，清单来自 CLI |
 
-`options` 也可以是上述配置的**数组**，用于合并式多配置。
+## 错误
 
-### `staticAutoRouter(options)`
+以下消息全部取自 `src/`。扫描期问题记录日志并跳过该条目；配置问题在创建插件时抛出。
 
-适用于无文件系统访问权限的运行时。接收静态导入的路由，而非扫描目录。
+| 报错 / 消息 | 触发条件 | 处理方式 |
+|---|---|---|
+| `Auto-router plugin requires an application instance` | 调用 `autoRouter(options)()` 时没有传 app —— `src/auto-router.ts:87` | 调用插件时抛出 |
+| `Static auto-router plugin requires an application instance` | 调用 `staticAutoRouter(options)()` 时没有传 app —— `src/static-router.ts:35` | 调用插件时抛出 |
+| `autoRouter() options: "defaultRequiresAuth" was removed in 0.4.0. …` | 配置中仍传 `defaultRequiresAuth`、`forcePublic` 或 `forceProtected`；合并配置时标签为 `config[i]` —— `src/removed-auth.ts:32` | 调用工厂时抛出 |
+| `Invalid ignore entry at index 0: expected a string, RegExp, or { pattern, type } object` | `ignore` 条目是 `null`、数字或其他非对象 —— `src/ignore.ts:52` | 调用工厂时抛出 |
+| `Invalid ignore entry at index 0: "pattern" must be a string or RegExp` | 条目对象的 `pattern` 类型非法 —— `src/ignore.ts:61` | 调用工厂时抛出 |
+| `Invalid ignore type at index 0: "folder" — expected "file", "dir" or "both"` | `type` 超出联合类型 —— `src/ignore.ts:64` | 调用工厂时抛出 |
+| `Invalid ignore pattern at index 0 ("["): Unterminated character class` | 字符串模式不是合法正则 —— `src/ignore.ts:70` | 调用工厂时抛出 |
+| `File name must be a valid HTTP method or start with method- (get\|post\|put\|delete\|patch\|head\|options)` | 文件名不以已知方法开头，如 `users-get.ts`、`helpers.ts` —— `src/validation.ts:49` | 记录 `❌ Skip file: <path>`，文件跳过 |
+| `File name uses "GET" — HTTP method prefix must be lowercase, e.g. "get-…"` | 方法前缀大小写错误，如 `GET-users.ts` —— `src/validation.ts:44` | 记录 `❌ Skip file: <path>`，文件跳过 |
+| `Empty parameters not allowed [], use [id] instead of []` | `get-[].ts` —— `src/parse-route.ts:36` | 记录 `❌ Skip file: <path>`，文件跳过 |
+| `Invalid route name "users-": must not start or end with "-" — use [id] for a dynamic segment` | `get-users-.ts`、`get--users.ts` —— `src/parse-route.ts:42` | 记录 `❌ Skip file: <path>`，文件跳过 |
+| `Invalid parameter syntax in "a][b": params ([id]) and static text must alternate, joined by "-"` | `get-[a][b].ts`、`get-[id.ts` —— `src/parse-route.ts:52` | 记录 `❌ Skip file: <path>`，文件跳过 |
+| `Invalid parameter name "user-id" in "user-id": only ASCII letters, digits and underscore allowed` | `get-[user-id].ts`、`get-[v1.2].ts`、`get-[用户名].ts` —— `src/parse-route.ts:59` | 记录 `❌ Skip file: <path>`，文件跳过 |
+| `Invalid parameter name "id" in directory "users[id]": only ASCII letters, digits and underscore allowed` | 目录中括号只覆盖一部分，且名称非法或非 ASCII —— `src/parse-route.ts:78` | 记录 `❌ Skip directory: <path>`，子树跳过 |
+| `Invalid parameter syntax in directory "[a b]": a parameter must be a single [id] segment without spaces` | 目录参数含空格，或为 `[]` —— `src/parse-route.ts:87` | 记录 `❌ Skip directory: <path>`，子树跳过 |
+| `Invalid parameter syntax in directory "users[id]": a parameter must be a single [id] segment` | 目录混合静态文本与括号，或含两个 token —— `src/parse-route.ts:91` | 记录 `❌ Skip directory: <path>`，子树跳过 |
+| `In strict mode, only functions or createHandler results are allowed (got object)` | `strict: true` 且默认导出是普通对象 —— `src/load-routes.ts:27` | 记录 `❌ Failed to load route: <path>`，路由跳过 |
+| `File can only have default export, named exports are not allowed: foo, bar` | 控制器同时导出具名绑定 —— `src/load-routes.ts:32` | 记录 `❌ Failed to load route: <path>`，路由跳过 |
+| `Default export is a falsy non-null value (0), expected a function or createHandler result` | `export default 0`、`export default ''`、`export default false` —— `src/load-routes.ts:24` | 记录 `❌ Failed to load route: <path>`，路由跳过 |
+| `Exported object must contain handler function` | 非严格模式下 `export default { meta }` —— `src/load-routes.ts:38` | 记录 `❌ Failed to load route: <path>`，路由跳过 |
+| `Unsupported export type: number` | 其他默认导出类型，如 `export default 42` —— `src/load-routes.ts:43` | 记录 `❌ Failed to load route: <path>`，路由跳过 |
+| `❌ Failed to load route: <path>` 后跟 `   ❌ <原因>` | 导入或读取失败，包括模块求值时抛错 —— `src/load-routes.ts:91` | 两行都记录，路由跳过 |
+| `❌ Failed to scan directory: <绝对路径>` | `dir` 不存在或不可读 —— `src/load-routes.ts:65` | 记录日志，插件仍 resolve |
+| `❌ Duplicate route: GET /api/: — skipped` | 第二个文件映射到相同方法与形状 —— `src/route-registration.ts:26` | 记录日志并跳过该候选，先前注册保留 |
+| `❌ Framework rejected GET /api/:id (<file>): <message>` | 宿主的注册调用抛错或拒绝 —— `src/route-registration.ts:61` | 记录日志，不登记成功，因此同形状的后续候选仍可注册 |
+| `Handler for GET /api/users is not a function (got object)` | Worker 清单条目的 handler 不可调用 —— `src/worker-manifest.ts:124` | 在 `fetch` 内抛出，转交 `onError`，默认 500 |
+| `Middleware for GET /api/users is not a function (got string)` | Worker 中间件条目不可调用 —— `src/worker-manifest.ts:130` | 转交 `onError` |
+| `next() called multiple times` | Worker 中间件调用了两次 `next()` —— `src/worker-manifest.ts:145` | 转交 `onError` |
+| `Failed to serialize response as JSON: Converting circular structure to JSON` | Worker handler 返回 `JSON.stringify` 无法处理的值 —— `src/worker-manifest.ts:162` | 转交 `onError` |
+| `Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]` | 位置参数少于两个 —— `src/build-worker-manifest.ts:132` | 打印后以状态 1 退出 |
+| `Error: --ignore requires a regex pattern` | `--ignore` 没有取值 —— `src/build-worker-manifest.ts:122` | 打印后以状态 1 退出 |
+| `Duplicate route: GET /api/: (first <file>, duplicate <file>)` | 带 `--fail-on-duplicate` 且两个文件共享方法与形状 —— `src/build-worker-manifest.ts:71` | 打印 `❌ Error: …`，状态 1，不写文件 |
+| `Failed to scan directory: <message>` | CLI 无法读取 `<controllersDir>` —— `src/build-worker-manifest.ts:58` | 打印 `❌ Error: …`，状态 1 |
 
-**选项：**
+有两种失败按设计不阻塞：目录名与 HTTP 方法同名只警告，`meta.requiresAuth` 每个进程只警告一次（`src/removed-auth.ts:44`）。
 
-| 选项 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `routes` | `StaticRoute[]` | **必填** | `{ method, path, handler }` 数组 |
-| `logging` | `boolean` | `true` | 控制台日志输出 |
-| `onLog` | `(level, message) => void` | — | 自定义日志接收器 |
+## 兼容性
 
-**`StaticRoute`：**
+| 项目 | 取值 | 说明 |
+|---|---|---|
+| Node.js | `>=18.0.0`；CI 在 18、20 与 Windows（20）上运行测试 | `package.json` → `engines`、`.github/workflows/ci.yml` |
+| 模块格式 | 仅 ESM。`import` 可用；`require('@chaeco/auto-router')` 不可用，因为 `exports` 没有 `require` 条件 | `package.json` → `exports` |
+| 运行时依赖 | 无。Node 打进包的 `fs`、`path`、`url` 为外部依赖；Worker 包只用 Fetch 全局对象 | `package.json`、`rollup.config.mjs` |
+| TypeScript | 类型声明随 `dist/` 发布；`strict` 与 `@ts-expect-error` 用例由打包消费测试覆盖 | `npm run typecheck`、`npm run test:package` |
+| 实测宿主 | Node 20+ 上的 Hoa 0.4 加 `@hoajs/router` 0.3；Express 5 的普通 `(req, res)` 处理器 | `src/__tests__/entry-contract.test.ts`、`src/__tests__/express-host.test.ts` |
+| 宿主要求 | 具有 `app[method](path, ...middlewares, handler)` 的对象；插件会写入 `app.$routes` 与 `app.$registeredRoutes` | `src/route-registration.ts:48`、`src/handler.ts:62` |
+| 不做转换 | Express 的 `(req, res, next)`、Koa 路由中间件、Fastify hooks；Koa 需要自带路由器 | `src/__tests__/express-host.test.ts` |
+| Workers 运行时 | 任意暴露 `Request`、`Response`、`URL` 与 `fetch(req, env, ctx)` 处理器形态的运行时；`@cloudflare/workers-types` 可选，仅由使用方引入 | `src/worker-manifest.ts:4` |
+| Worker 限制 | 无文件系统、运行时不再扫描、没有请求期注册表、没有 `ctx.meta`、不支持可选段与通配符 | 见[行为](#行为) |
+| 打包工具 | `staticAutoRouter` 与生成的清单都是普通导入，可与 esbuild、webpack、rollup/rolldown 配合 | `example/README.md` |
+| 不在范围内 | 路由级缓存、链路追踪、请求体解析、参数校验、认证分类 | CHANGELOG 0.4.0 |
 
-```typescript
-interface StaticRoute {
-  method: string    // 'get'、'post'、'put'、'delete'、'patch'
-  path: string      // '/api/users'、'/api/:id'
-  handler: any      // async function 或 createHandler() 结果
-}
-```
+## 文档
 
-### `createWorkerRouter(options)`
-
-适用于 Cloudflare Workers 和其他使用 Web Platform `fetch(request, env, ctx)` 的运行时。返回带有 `fetch` 方法的路由器。
-
-**选项：**
-
-| 选项 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `routes` | `WorkerManifestRoute[]` | **必填** | 路由数组（来自生成的清单） |
-| `onDuplicate` | `(kept, skipped) => void` | 警告 | 构造时调用，可抛错以拒绝清单 |
-| `notFound` | `(req, env, ctx) => Response \| Promise<Response>` | `404 'Not Found'` | 自定义 404 处理器 |
-| `onError` | `(err, req, env, ctx) => Response \| Promise<Response>` | `500 'Internal Server Error'` | 自定义错误处理器 |
-
-**`WorkerManifestRoute`：**
-
-```typescript
-interface WorkerManifestRoute<TEnv = unknown, TCtx = ExecutionContext> {
-  pattern: string   // Express 风格路径：'/api/users/:id'
-  method: string    // 'GET'、'POST' 等
-  handler: unknown  // 路由 handler 函数或 createHandler 结果
-  middlewares?: RouteMiddleware<WorkerRouteContext<TEnv, TCtx>>[]
-}
-```
-
-**`WorkerRouteContext`：**
-
-```typescript
-interface WorkerRouteContext<TEnv = unknown, TCtx = ExecutionContext> {
-  req: Request
-  env: TEnv
-  ctx: TCtx
-  params: Record<string, string>
-  res: {
-    status: number
-    headers: Record<string, string>
-    body: string | ArrayBuffer | ReadableStream | null
-  }
-}
-```
-
-**清单生成 CLI：**
-
-```bash
-npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]
-```
-
-完整用法见 [Cloudflare Workers](#cloudflare-workers) 章节。
-
-### `createHandler(handler, meta?, middlewares?)`
-
-```typescript
-createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
-  handler: RouteHandler<TCtx, TRes>,
-  meta?: TMeta & Pick<RouteMeta, 'description'>,
-  middlewares?: RouteMiddleware<TCtx>[]
-): RouteConfig<TCtx, TRes, TMeta>
-```
-
-为 handler 函数附加元数据。空对象 `{}` 的 meta 会被归一化为 `undefined`，空数组 `[]` 的 middlewares 会被归一化为 `undefined`。
-
-**`RouteMeta` 字段：**
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `description` | `string` | 路由描述 |
-| `[key: string]` | `unknown` | 任意自定义元数据 |
-
-**`RouteMiddleware`：**
-
-```typescript
-type RouteMiddleware<TCtx = any> =
-  (ctx: TCtx, next: () => Promise<any> | any) => Promise<any> | any
-```
-
-Koa/Hoa 风格路由级中间件，注册在 handler 之前 —— 见[方式 3](#方式-3createhandler--路由级中间件)。
-
-### `isRouteConfig(obj)`
-
-```typescript
-isRouteConfig(obj: any): obj is RouteConfig
-```
-
-若 `obj` 由 `createHandler()` 创建则返回 `true`。用于类型窄化。
-
-### 导出类型
-
-```typescript
-export type { RouteHandler, RouteMeta, RouteConfig, RouteInfo, AppRoutesRegistry } from '@chaeco/auto-router'
-export type { StaticRoute, StaticAutoRouterOptions } from '@chaeco/auto-router'
-export type { WorkerManifestRoute, WorkerRouteContext, WorkerRouterOptions } from '@chaeco/auto-router/worker-manifest'
-```
-
----
+| 文件 | 内容 |
+|---|---|
+| [README.md](README.md) | 英文主文档 —— 安装、快速开始、公开 API、行为规则、错误消息与两个入口的兼容性。 |
+| [README-zh.md](README-zh.md) | 本文件，中文版 README；标题、代码块与表格与英文版一一对应。 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本历史；0.4.0 记录了被移除的认证选项与迁移方式。 |
+| [AGENTS.md](AGENTS.md) | 面向编码 agent 的仓库地图：`src/` 各模块职责、测试布局与文档约定。 |
+| [llms.txt](llms.txt) | 机器可读摘要：关键事实、最小示例、每个公开导出一行、硬性约束。 |
+| [llms-full.txt](llms-full.txt) | 由 `npm run docs:llms` 把 `llms.txt`、本 README 与 `docs/benchmarks.md` 拼接生成。 |
+| [docs/benchmarks.md](docs/benchmarks.md) | 路由基线：10、100、1000 条路由下 Node 发现与 Worker 分派的复现条件。 |
+| [example/README.md](example/README.md) | 可运行的 Hoa 与 Worker 示例：目录结构、控制器与生成的清单。 |
+| [在线文档](https://chaeco.github.io/auto-router/docs.html) | 由 `docs/index.html` 发布的 HTML 文档；`npm run build:docs` 注入版本徽章。 |
+| [官网](https://chaeco.github.io/auto-router/) | 由 `website/index.html` 发布的项目主页。 |
 
 ## 许可证
 
-MIT — 详见 [LICENSE](LICENSE)。
+MIT —— 详见 [LICENSE](./LICENSE)。

@@ -1,3 +1,13 @@
+---
+title: "Routing baseline"
+summary: "Measured Node discovery, static registration and warm dynamic install, plus Worker first, last and missed dispatch, for 10, 100 and 1,000 routes — with the exact conditions needed to reproduce each row."
+tags:
+  - benchmarks
+  - performance
+  - route-discovery
+  - worker-dispatch
+---
+
 # Routing baseline
 
 From the repository root: `npm ci && npm run build && npm run bench`.

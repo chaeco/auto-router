@@ -1,0 +1,75 @@
+# @chaeco/auto-router
+
+> File-based route registration for Node hosts plus a zero-dependency Fetch router for Workers: a controller file name encodes HTTP method and URL, and the same path rules produce either live host registrations or a build-time Worker manifest.
+
+## Quick facts
+
+- Package: `@chaeco/auto-router` — version `0.4.1`, license MIT, author `iptodays`.
+- Entry points: `@chaeco/auto-router` (Node: `autoRouter`, `staticAutoRouter`, `createHandler`, `isRouteConfig`, types) and `@chaeco/auto-router/worker-manifest` (Workers: `createWorkerRouter`, types).
+- Bins: `auto-router-build-manifest`, `auto-router-init-skills`.
+- Runtime: Node `>=18.0.0` (`engines`); Worker entry needs only Fetch API globals (`Request`, `Response`, `URL`).
+- Module format: ESM only (`"type": "module"`; `exports` has an `import` condition and no `require` condition).
+- Runtime dependencies: none (every entry is bundled from this package's own sources and Node built-ins).
+- The router registers routes. It never classifies them as public or protected; authentication is application middleware.
+- Sorted registration: at the first differing segment a literal beats a parameter; on a tie the shorter path wins, then the method name.
+
+## Minimal example
+
+```ts
+// controllers/get-users.ts
+export default async (ctx) => {
+  ctx.res.body = { users: [] }
+}
+
+// controllers/get-[id].ts  -> GET /api/:id
+export default async (ctx) => {
+  ctx.res.body = { id: ctx.req.params.id }   // Hoa: params live on ctx.req.params
+}
+
+// app.ts
+import { autoRouter } from '@chaeco/auto-router'
+
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
+// GET /api/users -> controllers/get-users.ts
+// GET /api/42    -> controllers/get-[id].ts
+```
+
+## Docs
+
+- [README.md](./README.md): full rules, API contracts, errors, compatibility.
+- [README-zh.md](./README-zh.md): Chinese translation of the same structure.
+- [docs/benchmarks.md](./docs/benchmarks.md): measured discovery/registration/dispatch baseline with its test conditions.
+- [CHANGELOG.md](./CHANGELOG.md): release history; 0.4.0 removed every auth option.
+- [AGENTS.md](./AGENTS.md): repository map, commands, conventions, gotchas for coding agents.
+- [example/README.md](./example/README.md): runnable Hoa and Fetch examples.
+- [llms-full.txt](./llms-full.txt): this file plus README.md plus docs/benchmarks.md, concatenated in that order.
+
+## API
+
+One line per public export. Full contracts are in [README.md](./README.md#api).
+
+- `autoRouter(options?: AutoRouterOptions | AutoRouterOptions[]) => (app: AppLike) => Promise<void>` — scans `options.dir`, imports controllers, registers them on the host.
+- `staticAutoRouter(options: StaticAutoRouterOptions) => (app: AppLike) => Promise<void>` — registers a caller-supplied route list after sorting it; no filesystem access.
+- `createHandler(handler, meta?, middlewares?) => RouteConfig` — wraps a handler with metadata and an optional `(ctx, next)` middleware chain; empty `meta`/`middlewares` normalize to `undefined`.
+- `isRouteConfig(obj) => boolean` — true only for values produced by `createHandler` (checks the `__routeConfigBrand` marker).
+- `createWorkerRouter(options: WorkerRouterOptions) => { fetch }` — Fetch router over a manifest; subpath export `@chaeco/auto-router/worker-manifest`.
+- `const install = autoRouter(options)` — the factory takes the options and the returned plugin takes the app: `await install(app)`.
+- Types from the root entry: `AutoRouterOptions`, `IgnorePattern`, `IgnorePatternEntry`, `IgnoreTarget`, `RouteHandler`, `RouteMiddleware`, `RouteMeta`, `RouteConfig`, `RouteInfo`, `AppRoutesRegistry`, `AppLike`, `StaticRoute`, `StaticAutoRouterOptions`.
+- Types from the Worker subpath: `WorkerManifestRoute`, `WorkerRouteContext`, `WorkerRouterOptions`.
+- CLI `auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]` — writes a TypeScript manifest of `{ pattern, method, handler }`.
+
+## Constraints
+
+Hard boundaries. Details and sources are in [README.md](./README.md#behavior).
+
+- File name grammar: `{method}` or `{method}-{routeName}`, extension `.ts` or `.js`; `{method}` is one of `get|post|put|delete|patch|head|options`, lowercase. A `.d.ts` file is never a route.
+- `{method}.ts` alone uses the directory path; `{method}-{name}.ts` appends `/{name}`. A `-` becomes `/` only when adjacent to a `[param]` token, so `user-info.ts` keeps its hyphen.
+- `[param]` names are ASCII letters, digits and underscore; params and static text must alternate, joined by `-`; adjacent params need a separator (`get-[a]-[b].ts`).
+- A directory segment is either static text or exactly one whole `[param]`. Partial brackets (`users[id]/`) and multiple tokens (`[a][b]/`) are rejected.
+- There is no optional-segment syntax and no wildcard syntax. `:param?` cannot be expressed in a file name; a literal `*` is passed to the host unchanged and is matched literally by the Worker router.
+- Sorted priority: literal before parameter at the first differing position; shorter path first; then method name alphabetically; remaining ties keep scan order (depth-first, entries sorted by name).
+- Duplicates: identity is method plus path shape with every parameter collapsed (`GET /api/:`). The first successful registration wins; later candidates are reported and skipped, including across separate installs on one app.
+- `ignore` patterns match the entry basename before any name validation, and apply to files, directories or both.
+- `strict` defaults to `true`: only a plain function or a `createHandler` result is accepted. Non-strict accepts a plain `{ handler }` object with a warning.
+- Workers have no filesystem: the manifest is generated at build time by the CLI, and `createWorkerRouter` only sorts and matches that list. There is no request-time registry and no `ctx.meta`.
+- Names to know: `loadRoutes`, `parseRouteName`, `compareRouteOrder`, `discoverRoutes`, `generateManifest`, `createWorkerRouter` — only `createWorkerRouter` plus the CLI are importable; the others are internal `src/` modules.

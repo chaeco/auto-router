@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Auto Router — 文件即路由 · Node.js</title>
-  <meta name="description" content="Auto Router：基于文件结构的 Node.js 自动路由插件。零配置、类型安全、内置权限元数据，支持 Cloudflare Workers。" />
+  <meta name="description" content="Auto Router：基于文件结构的 Node.js 自动路由插件。零配置、类型安全、只负责注册路由，认证交给应用中间件，支持 Cloudflare Workers。" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0f14'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' font-weight='700' fill='%2322d3ee' text-anchor='middle'%3E%E2%86%92%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -28,7 +28,6 @@
       <nav class="nav__links" aria-label="页面导航" data-aria-zh="页面导航" data-aria-en="Page navigation">
         <a href="#why"><span class="lang-zh">为什么</span><span class="lang-en">Why</span></a>
         <a href="#naming"><span class="lang-zh">命名</span><span class="lang-en">Naming</span></a>
-        <a href="#auth"><span class="lang-zh">权限</span><span class="lang-en">Auth</span></a>
         <a href="#demo"><span class="lang-zh">用法</span><span class="lang-en">Usage</span></a>
         <a href="#workers">Workers</a>
         <a href="#install"><span class="lang-zh">安装</span><span class="lang-en">Install</span></a>
@@ -54,8 +53,8 @@
             <span class="line"><span class="word accent lang-zh">路由</span><span class="word accent lang-en">routes</span></span>
           </h1>
           <p class="hero__lead reveal">
-            <span class="lang-zh">把控制器目录映射成 HTTP 路由——无需手动注册。验证了 Hoa 路由中间件、Express 普通处理器和 Worker Fetch；权限元数据不执行认证。</span>
-            <span class="lang-en">Map a controller directory onto HTTP routes — no manual registration. Verified against Hoa router middleware, plain Express handlers and Worker fetch; auth metadata does not enforce authentication.</span>
+            <span class="lang-zh">把控制器目录映射成 HTTP 路由——无需手动注册。验证了 Hoa 路由中间件、Express 普通处理器和 Worker Fetch；认证由应用中间件执行，路由只负责注册。</span>
+            <span class="lang-en">Map a controller directory onto HTTP routes — no manual registration. Verified against Hoa router middleware, plain Express handlers and Worker fetch; authentication is application middleware, the router only registers.</span>
           </p>
           <div class="hero__actions reveal">
             <a class="btn btn--solid" href="#install">npm install @chaeco/auto-router</a>
@@ -75,7 +74,7 @@
             <div class="terminal__output" id="terminalOutput">
               <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 注册的路由</span><span class="lang-en">-- registered routes</span></span></div>
               <div class="terminal__row tok-sql" id="termSql"></div>
-              <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 权限元数据</span><span class="lang-en">-- auth metadata</span></span></div>
+              <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 元数据</span><span class="lang-en">-- metadata</span></span></div>
               <div class="terminal__row tok-param" id="termParams"></div>
               <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 结果</span><span class="lang-en">-- result</span></span></div>
               <div class="terminal__row terminal__result" id="termResult"></div>
@@ -95,14 +94,14 @@
       {
         "code": "controllers/\n  get-users.ts        → GET /api/users\n  get-[id].ts         → GET /api/:id\n  post-login.ts       → POST /api/login\n  users/[userId]/get.ts → GET /api/users/:userId",
         "sql":    "GET /api/users · GET /api/:id · POST /api/login",
-        "params": "requiresAuth: false (blacklist mode)",
+        "params": "meta: { description: 'List users' }",
         "result": "7 routes registered · 0 duplicates"
       },
       {
-        "code": "export default createHandler(\n  async (ctx) => { ... },\n  { requiresAuth: true, description: 'Get current user' },\n)",
+        "code": "app.use(async (ctx, next) => {\n  if (!ctx.state.user) { ctx.res.status = 401; return }\n  await next()\n})\nawait autoRouter({ dir: './controllers' })(app)",
         "sql":    "GET /api/users/info",
-        "params": "requiresAuth: true",
-        "result": "→ forcePublic / forceProtected override in bulk"
+        "params": "guard: app middleware (not a route option)",
+        "result": "→ 401 anonymous · 200 with a session"
       },
       {
         "code": "autoRouter({\n  dir: './controllers',\n  ignore: ['^__'],         // skip __-prefixed entries\n  prefix: ['/api', '/v2'], // one controller, many prefixes\n})",
@@ -141,8 +140,8 @@
         <p class="eyebrow"><span class="lang-zh">为什么是 Auto Router</span><span class="lang-en">Why Auto Router</span></p>
         <h2 class="section__title"><span class="lang-zh">目录结构，就是你的 API 设计。</span><span class="lang-en">Your directory structure is your API design.</span></h2>
         <p class="section__sub">
-          <span class="lang-zh">零配置自动路由、嵌套目录、动态参数与内置权限元数据——把文件系统直接映射成 HTTP 路由。</span>
-          <span class="lang-en">Zero-config routing, nested directories, dynamic params and built-in auth metadata — the filesystem maps straight onto HTTP routes.</span>
+          <span class="lang-zh">零配置自动路由、嵌套目录、动态参数——把文件系统直接映射成 HTTP 路由。</span>
+          <span class="lang-en">Zero-config routing, nested directories and dynamic params — the filesystem maps straight onto HTTP routes.</span>
         </p>
       </div>
       <div class="why__grid">
@@ -161,14 +160,14 @@ controllers/
         </article>
         <article class="card reveal">
           <div class="card__icon" aria-hidden="true">?</div>
-          <h3 class="card__title"><span class="lang-zh">权限元数据内建</span><span class="lang-en">Auth metadata built in</span></h3>
+          <h3 class="card__title"><span class="lang-zh">认证在你手里</span><span class="lang-en">Auth stays yours</span></h3>
           <p class="card__body">
-            <span class="lang-zh"><code>createHandler</code> 携带 <code>requiresAuth</code> 元数据，<code>forcePublic</code> / <code>forceProtected</code> 批量覆盖。</span>
-            <span class="lang-en"><code>createHandler</code> carries <code>requiresAuth</code> metadata; <code>forcePublic</code> / <code>forceProtected</code> override in bulk.</span>
+            <span class="lang-zh">路由不做任何认证分类。用你自己的中间件（全局 <code>app.use</code> 或单路由 <code>createHandler</code> 第三参数）守住接口。</span>
+            <span class="lang-en">The router classifies nothing. Guard routes with middleware you own — globally via <code>app.use</code>, or per route through <code>createHandler</code>'s third argument.</span>
           </p>
-          <pre class="card__code"><code><span class="tok-comment">// auth declaration</span>
-createHandler(handler, { requiresAuth: <span class="tok-num">true</span> })
-autoRouter({ defaultRequiresAuth: <span class="tok-num">false</span> })</code></pre>
+          <pre class="card__code"><code><span class="tok-comment">// guard before routing</span>
+app.use(requireSession)
+await autoRouter({ dir: <span class="tok-str">'./controllers'</span> })(app)</code></pre>
         </article>
         <article class="card reveal">
           <div class="card__icon" aria-hidden="true">!</div>
@@ -255,18 +254,19 @@ app.listen(<span class="tok-num">3000</span>);
       <div class="demo__panel" id="tab-handler" role="tabpanel" data-panel="handler">
         <pre class="demo__code"><code><span class="tok-var">import</span> { createHandler } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/auto-router'</span>;
 
-<span class="tok-comment">// classified as protected; application middleware does the enforcing</span>
+<span class="tok-comment">// metadata is recorded, never interpreted</span>
 <span class="tok-var">export default</span> createHandler(
   <span class="tok-var">async</span> (ctx) =&gt; {
     ctx.res.body = { userId: ctx.currentUser?.id };
   },
-  { requiresAuth: <span class="tok-kw">true</span>, description: <span class="tok-str">'Get current user info'</span> },
+  { description: <span class="tok-str">'Get current user info'</span>, tags: [<span class="tok-str">'Users'</span>] },
 );
 
-<span class="tok-comment">// overrides the global defaultRequiresAuth: true</span>
+<span class="tok-comment">// only this route carries a session guard</span>
 <span class="tok-var">export default</span> createHandler(
   <span class="tok-var">async</span> (ctx) =&gt; { ctx.res.body = { success: <span class="tok-kw">true</span> }; },
-  { requiresAuth: <span class="tok-kw">false</span> },
+  { description: <span class="tok-str">'Admin action'</span> },
+  [requireSession],
 );</code></pre>
       </div>
 
@@ -352,7 +352,7 @@ app.listen(<span class="tok-num">3000</span>);
   <footer class="footer">
     <div class="footer__inner">
       <span class="brand"><span class="brand__mark" aria-hidden="true">→</span> auto-router</span>
-      <p><span class="lang-zh">文件即路由 · 类型安全 · 权限元数据</span><span class="lang-en">Files are routes · type safe · auth metadata</span></p>
+      <p><span class="lang-zh">文件即路由 · 类型安全 · 认证交给应用</span><span class="lang-en">Files are routes · type safe · auth stays in your app</span></p>
       <p class="footer__meta">MIT License · @chaeco/auto-router</p>
     </div>
   </footer>

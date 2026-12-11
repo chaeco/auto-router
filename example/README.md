@@ -6,7 +6,8 @@ Node 示例使用 Hoa 0.4 + `@hoajs/router`（Node 20+）；Worker 示例使用�
 
 ```text
 example/
-├── app.ts                   # 基本应用文件
+├── app.ts                   # 基本应用文件（含应用自己的鉴权中间件）
+├── session.ts               # 示例会话校验 helper，供 app.ts 与控制器复用
 ├── multi-level-example.ts   # 多层级配置示例
 ├── worker-controllers/      # Fetch 原生控制器，不依赖 Hoa 上下文
 ├── worker-routes.ts         # Cloudflare Workers 生成的清单文件（示例）
@@ -67,7 +68,7 @@ node check.mjs
 
 ## API 端点
 
-`npm start` 加载编译后的应用，不监听端口。`node check.mjs` 检查必需路由，并通过 `app.fetch` 验收：匿名访问 `GET /api/users/42/settings` 返回 401，携带临时会话返回 200，正文含 `userId: "42"`；匿名访问 `GET /api/users` 返回 200。settings 的认证由示例中间件执行，不是路由分类自动提供的保护。
+`npm start` 加载编译后的应用，不监听端口。`node check.mjs` 检查必需路由，并通过 `app.fetch` 验收：匿名访问 `GET /api/users/42/settings` 返回 401，携带临时会话返回 200，正文含 `userId: "42"`；匿名访问 `GET /api/users` 返回 200。settings 的认证由应用中间件执行（app.ts 的全局守卫 + 控制器里的路由级中间件），路由本身只负责注册。
 
 ## 控制器文件命名规则
 
@@ -102,11 +103,40 @@ await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 - `get-[userId]-posts.ts` → `GET /api/:userId/posts`
 - 动态目录：`users/[userId]/posts/get.ts` → `GET /api/users/:userId/posts`
 
-### 3. 权限控制
+### 3. 认证与鉴权（由应用中间件执行）
 
-- 全局默认权限配置
-- 单个路由权限覆盖
-- 与 `@chaeco/hoa-jwt-permission` 集成
+auto-router 只负责把控制器文件注册到宿主上，**不判断任何路由是否需要认证**。
+认证/鉴权都是应用自己的中间件：
+
+```typescript
+// app.ts —— 全局守卫：路由注册之前安装，Hoa 按注册顺序执行，
+// 因此它先于每个路由 handler 运行
+const PROTECTED_PREFIXES = ['/api/admin/', '/api/users/']
+app.use(async (ctx, next) => {
+  const guarded = PROTECTED_PREFIXES.some(prefix => ctx.req.pathname.startsWith(prefix))
+  if (guarded && !hasSession(ctx)) {
+    ctx.res.status = 401
+    ctx.res.body = { error: 'Unauthorized' }
+    return
+  }
+  await next()
+})
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
+```
+
+```typescript
+// controllers/users/[userId]/settings/get.ts —— 单条路由的守卫：createHandler 第三参数
+export default createHandler(handler, { description: 'Notification settings' }, [
+  async (ctx, next) => {
+    if (!hasSession(ctx)) { ctx.res.status = 401; return }
+    await next()
+  },
+])
+```
+
+示例里两处都读 `EXAMPLE_SETTINGS_SESSION`（见 [session.ts](./session.ts)）：匿名访问返回 401，带
+`Authorization: Bearer <session>` 返回 200。`createHandler` 的 meta 只是透传的元数据，
+不再触发任何分类或警告。
 
 ### 4. 多层级配置
 
@@ -117,7 +147,7 @@ await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 
 - 控制是否输出日志
 - 自定义日志回调，集成到自己的日志系统
-- 默认显示路由信息、权限标记等
+- 默认显示路由注册信息（不再有权限标记）
 
 ### 6. Cloudflare Workers 支持
 

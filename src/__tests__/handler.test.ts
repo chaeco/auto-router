@@ -3,7 +3,7 @@ import { createHandler, isRouteConfig, type RouteMeta } from '../handler'
 describe('createHandler', () => {
   it('should create a RouteConfig with handler and meta', () => {
     const handler = async () => { }
-    const meta: RouteMeta = { requiresAuth: true, description: 'test' }
+    const meta: RouteMeta = { description: 'test', audit: true }
 
     const config = createHandler(handler, meta)
 
@@ -66,7 +66,7 @@ describe('createHandler', () => {
   it('should support meta and middlewares together', () => {
     const handler = async () => { }
     const middleware = async (_ctx: any, next: () => Promise<any>) => { await next() }
-    const meta: RouteMeta = { requiresAuth: true }
+    const meta: RouteMeta = { tags: ['internal'] }
 
     const config = createHandler(handler, meta, [middleware])
 

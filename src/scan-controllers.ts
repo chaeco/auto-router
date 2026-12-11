@@ -1,6 +1,6 @@
 import { readdirSync, realpathSync, statSync } from 'fs'
 import { join, resolve } from 'path'
-import type { LogFn } from './auth-resolver'
+import type { LogFn } from './log'
 import { compareStrings } from './route-order'
 import { validateFileName, isHttpMethodKeyword } from './validation'
 import { parseRouteName, parseDirectorySegment } from './parse-route'

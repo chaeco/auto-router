@@ -94,17 +94,16 @@ hostSuite('entry contract on the same controllers', () => {
   })
 })
 
-it('adding application metadata preserves public, protected, overlapping and inherited groups', async () => {
+it('adding application metadata preserves registration order and leaves unrelated entries untouched', async () => {
   const handler = () => {}
-  async function install(migrated: boolean) {
+  async function install(withMeta: boolean) {
     const app: AppLike = { get() {} }
     await staticAutoRouter({
-      defaultRequiresAuth: true, forcePublic: ['/health', '/staff'], forceProtected: ['/staff', '/signup'],
       logging: false, routes: [
         { method: 'GET', path: '/health', handler },
-        { method: 'GET', path: '/staff', handler: migrated ? createHandler(handler, { audit: 'staff' }) : handler },
+        { method: 'GET', path: '/staff', handler: withMeta ? createHandler(handler, { audit: 'staff' }) : handler },
         { method: 'GET', path: '/signup', handler: createHandler(handler,
-          migrated ? { access: 'public', requiresAuth: false } : { requiresAuth: false }) },
+          withMeta ? { access: 'public' } : {}) },
         { method: 'GET', path: '/inherited', handler },
       ],
     })(app)
@@ -112,10 +111,10 @@ it('adding application metadata preserves public, protected, overlapping and inh
   }
   const before = await install(false)
   const after = await install(true)
-  expect(after.publicRoutes).toEqual(before.publicRoutes)
-  expect(after.protectedRoutes).toEqual(before.protectedRoutes)
-  expect(after.publicRoutes.map(r => r.path)).toEqual(['/health', '/signup'])
-  expect(after.protectedRoutes.map(r => r.path)).toEqual(['/inherited', '/staff'])
-  expect(after.all.find(r => r.path === '/inherited')).toEqual({ method: 'GET', path: '/inherited', requiresAuth: true })
+  expect(after.all.map(r => ({ method: r.method, path: r.path })))
+    .toEqual(before.all.map(r => ({ method: r.method, path: r.path })))
+  expect(after.all.map(r => r.path)).toEqual(['/health', '/inherited', '/signup', '/staff'])
+  expect(after.all.find(r => r.path === '/inherited')).toEqual({ method: 'GET', path: '/inherited' })
   expect(after.all.find(r => r.path === '/staff')?.meta).toEqual({ audit: 'staff' })
+  expect(after.all.find(r => r.path === '/signup')?.meta).toEqual({ access: 'public' })
 })

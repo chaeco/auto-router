@@ -81,7 +81,7 @@ describe('route discovery, precedence and registration', () => {
         if (path.endsWith(':e')) return Promise.reject(new Error('async registration failure'))
       },
     }
-    const options = { forcePublic: ['/api/:d'], forceProtected: ['/api/:d', '/api/:e'], onLog: logs }
+    const options = { onLog: logs }
     if (kind === 'dynamic') {
       const marker = join(root, 'duplicate-evaluated')
       for (const [name, source] of [
@@ -103,10 +103,8 @@ describe('route discovery, precedence and registration', () => {
     }
     expect(attempts).toEqual([['/api/:d', 0, 0], ['/api/:e', 0, 0], ['/api/:winner', 0, 0]])
     const entry = { method: 'GET', path: '/api/:winner' }
-    expect(app.$routes).toEqual({ all: [{ ...entry, requiresAuth: false }], publicRoutes: [entry], protectedRoutes: [] })
+    expect(app.$routes).toEqual({ all: [entry] })
     expect(app.$registeredRoutes!.size).toBe(1)
-    expect(logs).toHaveBeenCalledWith('warn', expect.stringContaining('"/api/:d" did not match any registered route'))
-    expect(logs).not.toHaveBeenCalledWith('warn', expect.stringContaining('matched both'))
     expect(logs.mock.calls.filter(([level, msg]) => level === 'info' && String(msg).startsWith('✅'))).toHaveLength(1)
 
     // A later plugin uses the same app-wide shape key, not the surviving parameter name.

@@ -14,12 +14,12 @@ const notAny: IsAny<typeof audit> = false
 // @ts-expect-error inferred audit is not a string
 const badRead: string = audit
 
-const legacy: RouteConfig<Ctx, Res> = createHandler<Ctx, Res>((req, res) => res.send(req.id), { requiresAuth: true })
+const legacy: RouteConfig<Ctx, Res> = createHandler<Ctx, Res>((req, res) => res.send(req.id), { description: 'legacy' })
 const typed = createHandler<Ctx, void, Policy>(ctx => ctx.id, { access: 'member', audit: true, description: 'profile' })
 // @ts-expect-error application policy, not an arbitrary string
 createHandler<Ctx, void, Policy>(ctx => ctx.id, { access: 'memebr', audit: true })
 // @ts-expect-error compatibility fields retain their types
-createHandler(ctx => ctx, { requiresAuth: 'yes' })
+createHandler(ctx => ctx, { description: 42 })
 
 declare const registry: AppRoutesRegistry<Policy>
 declare const app: AppLike<Policy>

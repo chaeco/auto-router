@@ -28,7 +28,7 @@ export default async (ctx) => {
 }
 ```
 
-All routes inherit `defaultRequiresAuth: false` — public API.
+No route is annotated. The router registers all four and never asks who may call them.
 
 ## Scenario 2: Resource hierarchy with nested directories
 
@@ -78,99 +78,86 @@ controllers/
 
 The top-level `get-[orgId].ts` is flat (≤3 segments). The `members` subtree uses directories for deeper nesting.
 
-## Scenario 4: Auth — whitelist mode with forcePublic
+## Scenario 4: Auth — a global guard in front of every route
+
+Authentication is application middleware, not a router option. Hoa runs middleware in registration order and each route is itself a middleware, so a guard installed **before** `autoRouter()` runs first:
 
 ```typescript
-// Bootstrap
-app.extend(autoRouter({
-  dir: './controllers',
-  prefix: '/api',
-  defaultRequiresAuth: true,     // everything protected by default
-  forcePublic: [
-    '/api/auth/*',               // all auth routes are public
-    '/api/health',               // health check is public
-  ],
-}))
+// app.ts
+app.use(async (ctx, next) => {
+  const session = await readSession(ctx.req.get('authorization'))
+  if (!session) {
+    ctx.res.status = 401
+    ctx.res.body = { error: 'Unauthorized' }
+    return
+  }
+  ctx.state.session = session
+  await next()
+})
+
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 ```
 
 ```typescript
-// controllers/auth/post-login.ts — public (forcePublic pattern)
+// controllers/auth/post-login.ts — no annotation needed; the guard above can
+// branch on ctx.req.routePath when a few routes must stay anonymous.
 export default async (ctx) => {
   ctx.res.body = { token: jwt.sign({ userId: ctx.user.id }) }
 }
 ```
 
-```typescript
-// controllers/get-users.ts — protected (defaultRequiresAuth: true)
-export default async (ctx) => {
-  ctx.res.body = await db.users.findMany()
-}
-```
-
-No per-file `createHandler` needed for either route. The `forcePublic` pattern handles auth routes, and the default covers everything else.
-
-## Scenario 5: Auth — mixed, with method-specific overrides
+## Scenario 5: Auth — per-route guards
 
 Goal:
 ```
-GET    /api/products          → public
-POST   /api/products          → protected (admin only)
-PUT    /api/products/:id      → protected (admin only)
-DELETE /api/products/:id      → protected (admin only)
+GET    /api/products          → anyone
+POST   /api/products          → admin only
+PUT    /api/products/:id      → admin only
+DELETE /api/products/:id      → admin only
 ```
 
-```typescript
-app.extend(autoRouter({
-  dir: './controllers',
-  prefix: '/api',
-  defaultRequiresAuth: false,         // public by default
-  forceProtected: [
-    'POST /api/products',             // only POST is protected
-    'PUT /api/products/*',            // wildcard for PUT on any product
-    'DELETE /api/products/*',         // wildcard for DELETE on any product
-  ],
-}))
-```
+Route-level middleware is the application's own code too — `createHandler`'s third argument is passed straight to `app[method](path, ...middlewares, handler)`, so only those three routes carry a guard:
 
 ```typescript
-// controllers/get-products.ts → public (default)
-export default async (ctx) => {
-  ctx.res.body = await db.products.findMany()
-}
-
-// controllers/post-products.ts → protected (forceProtected)
-export default async (ctx) => {
-  ctx.res.body = await db.products.create(ctx.req.body)
-}
-```
-
-GET stays public without any annotation. POST/PUT/DELETE are protected via patterns.
-
-## Scenario 6: Per-route explicit meta overriding forcePublic
-
-```typescript
-app.extend(autoRouter({
-  dir: './controllers',
-  prefix: '/api',
-  defaultRequiresAuth: false,
-  forcePublic: ['/api/users/*'],      // intended: all user routes public
-}))
-```
-
-```typescript
-// controllers/users/get-settings.ts
-// Explicit meta wins over forcePublic — this route IS protected
+// controllers/post-products.ts
 import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from '../middleware/require-admin.js'
 
 export default createHandler(
   async (ctx) => {
-    ctx.res.body = { settings: ctx.user.settings }
+    ctx.res.body = await db.products.create(ctx.req.body)
   },
-  { requiresAuth: true }    // ← overrides forcePublic
+  { description: 'Create a product' },
+  [requireAdmin]
 )
 ```
 
-A warning is logged: `forcePublic pattern "/api/users/*" matched "/api/users/settings" but has no effect — route has explicit createHandler meta`.
+```typescript
+// controllers/get-products.ts — untouched, no guard, no metadata
+export default async (ctx) => {
+  ctx.res.body = await db.products.findMany()
+}
+```
+
+## Scenario 6: Metadata is inert — use it to drive your own policy
+
+`createHandler` metadata is recorded verbatim on `app.$routes.all[].meta` and never interpreted. Keep the decision in middleware and let metadata describe the route:
+
+```typescript
+// controllers/users/get-settings.ts
+import { createHandler } from '@chaeco/auto-router'
+import { requireSession } from '../middleware/require-session.js'
+
+export default createHandler(
+  async (ctx) => {
+    ctx.res.body = { settings: ctx.state.session.settings }
+  },
+  { description: 'Current user settings', tags: ['Users'], audit: true },
+  [requireSession]
+)
+```
+
+The same data can drive an OpenAPI spec, an audit report or the guard itself — but the guard is code you own, not a flag the router reads.
 
 ## Scenario 7: Multi-prefix with versioning
 
@@ -196,24 +183,20 @@ app.extend(autoRouter([
   {
     dir: './controllers/admin',
     prefix: '/api/admin',
-    defaultRequiresAuth: true,          // admin: all protected
   },
   {
     dir: './controllers/public',
     prefix: '/api',
-    defaultRequiresAuth: false,         // public: all open
-    forcePublic: ['/api/docs/*'],
+    ignore: ['^__'],
   },
   {
     dir: './controllers/webhooks',
     prefix: '/api/webhooks',
-    defaultRequiresAuth: false,
-    forceProtected: ['POST /api/webhooks/*'],  // only POST webhooks need auth
   },
 ]))
 ```
 
-Three independent controller directories, each with its own auth policy. All in one call.
+Three independent controller directories in one call, sorted together before anything is registered. Auth policy for `/api/admin` lives in your middleware (e.g. a guard mounted before this call that matches the prefix), not in the config.
 
 ## Scenario 9: No prefix (root-level API)
 
@@ -239,10 +222,10 @@ export default createHandler(
     ctx.res.body = await db.users.findById(userId)
   },
   {
-    requiresAuth: true,
     description: 'Get user by ID',
+    tags: ['Users'],
     rateLimit: 100,                                  // custom
-    roles: ['admin', 'support'],                     // custom
+    roles: ['admin', 'support'],                     // custom — data only, not enforced
     audit: true,                                     // custom
   }
 )

@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.0 — 2026-12-11
+
+### Breaking
+
+The router now only registers routes. Every authentication **classification** duty is gone:
+
+- **Deleted `src/auth-resolver.ts`** — `resolveAuth()`, `ForcePatternTracker`, force-pattern match statistics, and every conflict/override/unused-pattern warning. `src/matches-filter.ts` (used only by `resolveAuth`) went with it. The `LogFn` type moved to the neutral `src/log.ts`.
+- **Removed `defaultRequiresAuth`, `forcePublic`, `forceProtected`** from `AutoRouterOptions` and `StaticAutoRouterOptions`, and from their runtime logic.
+- **Removed `RouteMeta.requiresAuth`**, the `Pick<RouteMeta, 'requiresAuth'>` on `RouteConfig`/`RouteInfo`, and `AppRoutesRegistry.publicRoutes` / `protectedRoutes`. `app.$routes` is now exactly `{ all: RouteInfo[] }`.
+- **Removed the per-route auth computation** in `route-registration.ts`: the 🔒 log marker, the public/protected grouping, and the `Public:` / `Protected:` summary lines. Registration order, duplicate diagnostics and "commit only after the host accepts" are unchanged.
+- **Removed `RouteInfo.requiresAuth`** from both Node entries. There is no replacement field.
+
+### Migration
+
+1. **Move the policy into middleware.** For protected-by-default behaviour, install a guard before registering routes — Hoa/Koa hosts run middleware in registration order and each route is itself a middleware:
+
+   ```typescript
+   app.use(async (ctx, next) => {
+     if (!ctx.state.session) { ctx.res.status = 401; return }
+     await next()
+   })
+   await autoRouter({ dir: './controllers' })(app)
+   ```
+
+   For a handful of routes, attach the guard per route with `createHandler(fn, meta, [guard])` — middlewares are passed straight to `app[method](path, ...middlewares, handler)`.
+2. **Drop the removed options** from every `autoRouter`/`staticAutoRouter` call. A config-array entry that only carried an auth default keeps working once that key is deleted; nothing else changes.
+3. **Drop `requiresAuth` from `createHandler` meta.** Custom fields are untouched and still pass through to `app.$routes.all[i].meta`; only the built-in flag and its `Pick<>` were removed. If you still need to know which routes were protected, declare your own field (e.g. `{ access: 'member' }`) and read it from the registry.
+4. **Replace reads of the removed groups.** `app.$routes.publicRoutes` / `protectedRoutes` no longer exist. Filter `app.$routes.all` by your own metadata:
+
+   ```typescript
+   const guardedRoutes = app.$routes.all.filter(route => route.meta?.access === 'member')
+   ```
+
+5. **Delete code that consumed the warnings.** Conflict/override/unused-pattern warnings are gone; the router now only reports duplicate routes, framework rejections, unreadable files and invalid exports.
+
+`RouteMeta`, `RouteConfig`, `createHandler`, route-level middlewares and the metadata pass-through are unchanged. `staticAutoRouter` keeps `routes`, `logging` and `onLog`; `autoRouter` keeps `dir`, `prefix`, `strict`, `logging`, `ignore` and `onLog`.
+
 ## 0.3.0 — 2026-12-10
 
 - Worker middleware can call `next()` only once. Await-only middleware preserves downstream responses; explicit returns override them. Worker matching and deduplication both ignore empty path segments and keep the first declaration's parameter names.

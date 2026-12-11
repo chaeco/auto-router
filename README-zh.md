@@ -14,7 +14,7 @@
 - 🚀 基于文件结构的零配置自动路由
 - 📁 支持嵌套目录结构和自动路径构建
 - ⚡ `[param]` 动态参数语法 — 单参数和多参数路由
-- 🔒 内置权限元数据（`requiresAuth`），支持精细的 `forcePublic` / `forceProtected` 覆盖
+- 🧩 元数据透传（`createHandler`）— 只记录进路由表，从不解释；认证交由应用中间件
 - 🔍 内置文件名、参数和重复路由校验
 - 📝 完全 TypeScript 类型安全 — `RouteHandler<TCtx, TRes>` 泛型，无框架耦合
 - 🛡️ 跨实例重复路由检测（通过共享 `app.$registeredRoutes`）
@@ -33,7 +33,7 @@
 | 匹配 | 同批有交集的路径，在第一个不同的位置让静态段先于参数段注册。实际分派由宿主负责。 | 排序规则相同；两个 Node 入口都不会重排宿主已有路由。 | 同样的逐段优先级；静态文本区分大小写，方法名不区分。忽略空段，尾斜杠和连续斜杠在**匹配、去重**时等价。 |
 | 参数与重复项 | 保留参数名。方法与路径形状相同，保留同一 app 上首个注册成功者；通过 `onLog` 报告跳过项。 | 同左，独立安装也共享去重状态。斜杠和大小写匹配由宿主决定。 | 保留首个声明（在验证处理器之前）。构造时报告原路径和跳过路径；`onDuplicate(kept, skipped)` 可收集诊断或抛错。 |
 | 中间件与错误 | 将 `...middlewares, handler` 传给宿主。无效导出记录错误并跳过；缺少默认导出或值为 null/undefined 时兼容旧版静默跳过；被 ignore 的文件不执行。 | 同样调用宿主；无效处理器记录错误并跳过。两个 Node 入口遇到宿主拒绝注册都单独报错，不登记成功。 | 包装器中间件先于清单中间件。匹配到无效处理器/中间件或执行抛错走 `onError`（默认 500）；未命中走 `notFound`（默认 404）。 |
-| 元数据与认证 | 注册后在 `app.$routes.all[i].meta` 读作者声明；`requiresAuth` 是计算出的分类。 | 同左；注册不会验证凭据。 | 无路由表、认证分类和请求时的 `ctx.meta`。执行策略请用应用中间件，或在定义处理器时通过闭包传入。 |
+| 元数据 | 注册后在 `app.$routes.all[i].meta` 读作者声明；路由从不解释它，认证由应用中间件执行。 | 同左。 | 无路由表，也没有请求时的 `ctx.meta`。执行策略请用应用中间件，或在定义处理器时通过闭包传入。 |
 
 **按能力看框架兼容。** Node 20+ 上用真实 Hoa 0.4 + `@hoajs/router` 0.3 验证请求、嵌套 `(ctx, next)`、解码后的 `ctx.req.params` 与宿主错误传播。Express 5 实测的是普通 `(req, res)`、`req.params` 和原生错误处理。库不转换 Express 的 `(req, res, next)`、Koa 路由中间件或 Fastify hooks；Koa 需要路由器，其他宿主或适配器需满足实际调用签名。Worker 的参数在 `ctx.params`，测试使用标准 Fetch API，并非所有厂商线上环境。
 
@@ -76,13 +76,10 @@ npx auto-router-init-skills
   - [方式 2：createHandler 包装](#方式-2createhandler-包装)
   - [方式 3：createHandler + 路由级中间件](#方式-3createhandler--路由级中间件)
   - [严格模式](#严格模式)
-- [权限与认证](#权限与认证)
-  - [配置模式](#配置模式)
-  - [forcePublic / forceProtected](#forcepublic--forceprotected)
-  - [规则格式](#规则格式)
-  - [优先级链](#优先级链)
-  - [冲突解决](#冲突解决)
-  - [未命中规则的警告](#未命中规则的警告)
+- [认证（由应用中间件执行）](#认证由应用中间件执行)
+  - [全局守卫](#全局守卫)
+  - [单路由守卫](#单路由守卫)
+  - [从路由级分类迁移](#从路由级分类迁移)
 - [配置](#配置)
   - [单配置](#单配置)
   - [Prefix 数组](#prefix-数组)
@@ -270,7 +267,7 @@ controllers/
 
 ### 方式 1：纯函数
 
-最简单的形式。路由继承全局 `defaultRequiresAuth` 设置。
+最简单的形式。没有元数据、没有守卫，只有 handler。
 
 ```typescript
 // controllers/get-users.ts
@@ -281,29 +278,29 @@ export default async (ctx) => {
 
 ### 方式 2：createHandler 包装
 
-需要为单个路由设置元数据时使用（权限、描述、自定义字段）。
+需要为单个路由设置元数据时使用（描述、标签、自定义字段）。
 
 ```typescript
 import { createHandler } from '@chaeco/auto-router'
 
-// 受保护的路由
+// 路由元数据，会透传到 app.$routes.all[i].meta
 export default createHandler(
   async (ctx) => {
     ctx.res.body = { success: true, data: { userId: ctx.currentUser?.id } }
   },
-  { requiresAuth: true, description: '获取当前用户信息' }
+  { description: '获取当前用户信息', tags: ['Users'] }
 )
 
-// 公开路由（覆盖全局 defaultRequiresAuth: true）
+// 第二个路由，换成另一组元数据
 export default createHandler(
   async (ctx) => {
     ctx.res.body = { success: true }
   },
-  { requiresAuth: false }
+  { description: '健康检查', tags: ['Ops'] }
 )
 ```
 
-`meta` 对象接受 `requiresAuth`、`description` 及任意 `[key: string]: any` 自定义字段。
+`meta` 对象接受 `description` 及任意 `[key: string]: any` 自定义字段。路由不会解释它们。
 
 ### 方式 3：createHandler + 路由级中间件
 
@@ -349,123 +346,65 @@ autoRouter({ dir: './controllers', strict: false })
 
 ---
 
-## 权限与认证
+## 认证（由应用中间件执行）
 
-### 迁移应用元数据，不改变访问分类
+路由只负责注册。它**没有认证模型**：没有全局默认、没有批量规则、注册结果里也没有认证字段。
+由此有两点：
 
-缺省或空 `meta` 表示**作者没有声明元数据**，不表示公开。最终分组看
-`route.requiresAuth`。只有显式的 `meta.requiresAuth` 才能覆盖 force 规则，其他字段不能。
-插件不验证 token，也不在请求上下文注入策略。访问控制由应用对已匹配路由执行，
-不要把实际请求 URL 与含参数占位符的注册路径直接比较。
+- **`meta` 只是数据。** 传给 `createHandler` 的内容会原样落到 `app.$routes.all[i].meta`——
+  描述、标签、角色、审计标记皆可。缺省或空 `meta` 只表示“作者没有声明元数据”。
+- **约束由你执行。** 用应用中间件守住路由：全局用 `app.use(...)`（在
+  `await autoRouter(...)(app)` 之前安装），单条路由用 `createHandler` 的第三参数。
 
-例如迁移时保留 `defaultRequiresAuth: true`、`forcePublic: ['/health', '/staff']`
-和 `forceProtected: ['/staff', '/signup']`：
+### 全局守卫
 
-| 路由 | 旧声明 → 新声明 | 分组：迁移前 → 迁移后 |
-|---|---|---|
-| /health | 无 meta → 无 meta | 公开 → 公开（forcePublic） |
-| /staff | 无 meta → `{ audit: 'staff' }` | 受保护 → 受保护（两者均匹配，protected 胜出） |
-| /signup | `{ requiresAuth: false }` → `{ access: 'public', requiresAuth: false }` | 公开 → 公开（显式覆盖） |
-| /inherited | 无 meta → 无 meta | 受保护 → 受保护（默认值） |
-
-`access`、`audit` 是应用字段，不是内置策略。将来若移出认证分类，应将默认值、force 规则、
-显式覆盖和消费两个分组的代码一起迁移，并先比较迁移前后的实际分组。本版不移除这些能力。
-
-
-### 配置模式
-
-**黑名单模式**（默认公开）：只标记需要保护的路由。
+Hoa（以及 Koa 类宿主）按注册顺序执行中间件，而每条路由本身就是一个中间件，因此
+在 `autoRouter()` 之前安装的守卫会最先运行：
 
 ```typescript
-autoRouter({ dir: './controllers', defaultRequiresAuth: false })
-```
-
-```typescript
-// 只有这个路由需要显式标记
-export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
-```
-
-**白名单模式**（默认保护）：只标记需要公开的路由。
-
-```typescript
-autoRouter({ dir: './controllers', defaultRequiresAuth: true })
-```
-
-```typescript
-// 只有这个路由需要显式标记为公开
-export default createHandler(async (ctx) => { ... }, { requiresAuth: false })
-```
-
-### forcePublic / forceProtected
-
-批量权限覆盖，一次性对大量路由生效，**不依赖 `defaultRequiresAuth` 的值**。
-
-```typescript
-autoRouter({
-  dir: './controllers',
-  prefix: '/api',
-  defaultRequiresAuth: true,         // 全局默认受保护
-  forcePublic: [
-    '/api/auth/login',               // 登录始终公开
-    '/api/auth/register',            // 注册始终公开
-    '/api/public/*',                 // /api/public/ 下的所有路由公开
-  ],
-  forceProtected: [
-    '/api/admin/*',                  // /api/admin/ 下的所有路由受保护
-    'POST /api/users',               // 只有 POST /api/users 受保护；GET 仍公开
-  ],
+app.use(async (ctx, next) => {
+  const session = await readSession(ctx.req.get('authorization'))
+  if (!session) {
+    ctx.res.status = 401
+    ctx.res.body = { error: 'Unauthorized' }
+    return
+  }
+  ctx.state.session = session
+  await next()
 })
+
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 ```
 
-### 规则格式
+### 单路由守卫
 
-| 格式 | 示例 | 匹配范围 |
-|------|------|----------|
-| 精确路径（带 prefix） | `'/api/users'` | `/api/users` 上的所有方法 |
-| 精确路径（不带 prefix） | `'/users'` | 当 prefix 为 `/api` 时同上 |
-| 通配符 | `'/api/admin/*'` | `/api/admin/foo`、`/api/admin/foo/bar` 等所有方法 — **不匹配** `/api/admin` 本身 |
-| 方法 + 精确路径 | `'POST /api/users'` | 仅 POST `/api/users`；GET 不受影响 |
-| 方法 + 通配符 | `'DELETE /api/admin/*'` | 仅 `/api/admin/` 下的 DELETE |
-
-**通配符注意：** `/*` 有意只匹配子路径，不匹配基路径。如需同时覆盖基路径，额外添加精确匹配：
+`createHandler(fn, meta, middlewares)` 会把 `middlewares` 原样传给
+`app[method](path, ...middlewares, handler)`，因此只有该路由带有守卫：
 
 ```typescript
-forceProtected: [
-  '/api/admin',       // 覆盖 /api/admin 本身
-  '/api/admin/*',     // 覆盖 /api/admin/users、/api/admin/settings 等
-]
+import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from './middleware/require-admin'
+
+export default createHandler(
+  async (ctx) => {
+    ctx.res.body = await db.products.create(ctx.req.body)
+  },
+  { description: '创建商品' },
+  [requireAdmin]
+)
 ```
 
-### 优先级链
+### 怎么决定哪些路由被守住
 
-```
-显式 meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresAuth
-```
+中间件看到的是具体请求，不是扫描到的文件。可以按 `ctx.req.routePath`（宿主路由设置的）、
+路径前缀、或挂载的目录来判断——选适合你策略的那种。签名不同的宿主（Express、Fastify）
+同样用 `app[method](path, ...middlewares, handler)` 挂载自己的中间件。
 
-1. **显式 meta 最优先。** 如果路由使用 `createHandler(fn, { requiresAuth: true })`，任何 `forcePublic` 规则都无法覆盖它。
-2. **force 规则覆盖全局默认。** `forceProtected` 规则可在 `defaultRequiresAuth: false` 时将路由提升为受保护。
-3. **默认值作为兜底。** 无显式 meta 且无 force 规则命中时，使用 `defaultRequiresAuth`。
+### 从路由级分类迁移
 
-### 冲突解决
-
-同一路由同时匹配 `forcePublic` 和 `forceProtected` 时：
-
-- `forceProtected` 优先（更安全）
-- 输出警告日志标识冲突
-
-当 `forcePublic` 或 `forceProtected` 规则命中了一个有**显式 `createHandler` meta** 的路由时：
-
-- 显式 meta 优先
-- 输出警告：该 force 规则"无效（has no effect）"
-
-### 未命中规则的警告
-
-所有路由加载完成后，auto-router 检查每条 `forcePublic` / `forceProtected` 规则是否至少命中了一个已注册路由。未命中的规则会输出警告——用于检测拼写错误和过期配置：
-
-```
-⚠️  forcePublic 规则 "/api/nonexistent-route" 未命中任何已注册路由
-   （请检查是否有拼写错误或配置已过期）
-```
+0.4.0 移除了路由器的全部认证选项与认证字段。[CHANGELOG](./CHANGELOG.md) 列出了具体 API 与
+迁移步骤；简而言之：把策略搬进中间件，然后改用 `app.$routes.all` 读取路由表，不再有
+公开/受保护分组。路由的排序与注册行为与之前完全一致，只是分类没有了。
 
 ---
 
@@ -478,7 +417,7 @@ app.extend(
   autoRouter({
     dir: './controllers',
     prefix: '/api',
-    defaultRequiresAuth: false,
+    logging: true,
   })
 )
 ```
@@ -501,7 +440,7 @@ app.extend(
 
 ### 合并式配置（数组）
 
-向 `autoRouter()` 传入配置数组，在单次调用中配置多个目录。每项可有独立的 `dir`、`prefix`、`defaultRequiresAuth`、`forcePublic`、`forceProtected`、`strict`、`logging` 和 `onLog`。
+向 `autoRouter()` 传入配置数组，在单次调用中配置多个目录。每项可有独立的 `dir`、`prefix`、`strict`、`logging`、`ignore` 和 `onLog`。
 
 ```typescript
 app.extend(
@@ -509,12 +448,12 @@ app.extend(
     {
       dir: './controllers/admin',
       prefix: '/api/admin',
-      defaultRequiresAuth: true,
+      strict: true,
     },
     {
       dir: './controllers/public',
       prefix: '/api/public',
-      defaultRequiresAuth: false,
+      ignore: ['^__'],
     },
     {
       dir: './controllers/v2',
@@ -551,13 +490,11 @@ autoRouter({ dir: './controllers', prefix: '' })
 
 ```typescript
 app.$routes.all             // RouteInfo[]         — 所有已注册路由
-app.$routes.publicRoutes    // { method, path }[]  — 公开路由
-app.$routes.protectedRoutes // { method, path }[]  — 受保护路由
 ```
 
-`RouteInfo` 包含 `method`、`path`、`requiresAuth` 和 `meta`（若通过 `createHandler` 传入则为其 `RouteMeta`）。
+`RouteInfo` 包含 `method`、`path` 和 `meta`（若通过 `createHandler` 传入则为其 `RouteMeta`）。
 
-注册表用于启动时读取分类。对参数化路由的认证应绑定到已匹配路由的中间件，而不是拿原始 URL 查表。
+注册表只记录已注册了什么，不包含任何访问决策——对参数化路由的认证应绑定到已匹配路由的中间件，而不是拿注册表当策略。
 
 ---
 
@@ -587,7 +524,7 @@ for (const route of app.$routes.all) {
     summary: route.meta?.description ?? route.path,
     responses: { default: { description: 'Default response' } },
   }
-  if (route.requiresAuth === true) operation.security = [{ bearerAuth: [] }]
+  // 需要 security 时，从你自己的元数据里取
   if (route.meta?.tags) operation.tags = route.meta.tags
 
   spec.paths[path][route.method.toLowerCase()] = operation
@@ -608,7 +545,6 @@ for (const route of app.$routes.all) {
     request: {
       method: route.method.toUpperCase(),
       url: { raw: `{{baseUrl}}${route.path}`, path: route.path.split('/').filter(Boolean) },
-      auth: route.requiresAuth ? { type: 'bearer', bearer: [{ key: 'token', value: '{{token}}', type: 'string' }] } : undefined,
     },
   })
 }
@@ -645,7 +581,7 @@ export default createHandler<MyContext>(
   async (ctx) => {
     ctx.body = { success: true }   // ctx 类型为 MyContext
   },
-  { requiresAuth: true }
+  { description: 'Hoa 上下文 handler' }
 )
 ```
 
@@ -658,7 +594,7 @@ export default createHandler<Request, Response>(
   async (req, res) => {
     res.json({ success: true })    // req: Request, res: Response
   },
-  { requiresAuth: true }
+  { description: 'Express handler' }
 )
 ```
 
@@ -668,7 +604,7 @@ export default createHandler<Request, Response>(
 export default createHandler(
   async (ctx) => { ... },
   {
-    requiresAuth: true,
+    description: '获取用户信息',
     description: '获取用户信息',
     rateLimit: 100,            // 自定义字段
     roles: ['admin', 'user'],  // 自定义字段
@@ -896,12 +832,8 @@ auto-router 在扫描时校验每个文件，**跳过**无效文件（记录错�
 
 - **使用目录嵌套**表达资源层级 — `users/[userId]/posts/get.ts` 优于 `get-users-[userId]-posts.ts`
 - **使用 `[dirName]` 动态目录**处理父资源参数 — 保持文件名短小
-- 路由权限与全局默认不同时，**使用 `createHandler()`** 显式标注
-- 管理后台/敏感区域**使用 `forceProtected`** — 一条规则覆盖全部路由
-- 认证/登录/文档区域**使用 `forcePublic`** — 显式声明、可审计
-- 公开 API 选择**黑名单模式**（`defaultRequiresAuth: false`）
-- 内部/管理 API 选择**白名单模式**（`defaultRequiresAuth: true`）
-- **保持 handler 精简** — 委托给 service 层
+- 路由需要元数据或自己的中间件时，**使用 `createHandler()`**
+- 管理后台/敏感区域用**一条中间件守卫**覆盖（按路径前缀或 `ctx.req.routePath` 判断）
 - 使用 **`strict: true`**（默认值）— 强制一致的导出风格
 
 ### 不推荐做法 ❌
@@ -909,7 +841,7 @@ auto-router 在扫描时校验每个文件，**跳过**无效文件（记录错�
 - **不要**将深层资源树压扁为长文件名 — 3 个以上连字符 → 改用目录
 - **不要**在路由文件中放复杂业务逻辑 — 它们是入口，不是业务层
 - **不要**在同一目录混用导出风格 — 选择一种并用 `strict: true` 强制执行
-- **不要**重构控制器目录后忘记更新 `forcePublic`/`forceProtected` 规则
+- **不要**重构控制器目录后忘记更新中间件的路径规则
 - **不要**在配置的 `dir` 之外创建控制器文件 — 它们不会被扫描
 
 ---
@@ -937,13 +869,12 @@ app.extend(
       { method: 'get',  path: '/api/:id',    handler: getUserById },
       { method: 'post', path: '/api/login',  handler: postLogin },
     ],
-    defaultRequiresAuth: false,
-    forcePublic: ['/api/login'],
+    logging: false,
   })
 )
 ```
 
-`staticAutoRouter` 支持与 `autoRouter` 相同的权限选项：`defaultRequiresAuth`、`forcePublic`、`forceProtected`、`logging` 和 `onLog`。路由校验（重复检测、权限解析、注册表填充）完全一致。
+`staticAutoRouter` 支持与 `autoRouter` 相同、除扫描以外的选项：`logging` 和 `onLog`。路由校验（重复检测、注册表填充）完全一致。
 
 ### Cloudflare Workers
 
@@ -1102,7 +1033,7 @@ npx auto-router-build-manifest ./controllers ./routes.js --prefix /api --ext js
 
 #### Workers 中的权限
 
-**`createWorkerRouter` 不集成权限解析**（`defaultRequiresAuth`、`forcePublic`、`forceProtected`）。Workers 的权限是应用层逻辑——handler 直接接收 `env`（包含 secrets/KV/D1），因此在 handler 内部或通过包装器实现权限逻辑：
+`createWorkerRouter` 没有任何认证模型：没有全局默认、没有批量规则。与 Node 入口一样，它只做路由——handler 直接拿到包含 secrets/KV/D1 的 `env`，访问控制属于应用代码（handler 内部或包装中间件）：
 
 ```typescript
 // 包装器模式实现权限
@@ -1258,9 +1189,6 @@ npm run deploy
 |------|------|--------|------|
 | `dir` | `string` | `'./controllers'` | 控制器目录路径 |
 | `prefix` | `string \| string[]` | `'/api'` | 路由前缀；传 `''` 表示无前缀 |
-| `defaultRequiresAuth` | `boolean` | `false` | 全局默认权限 |
-| `forcePublic` | `string[]` | — | 始终公开的路由规则 |
-| `forceProtected` | `string[]` | — | 始终受保护的路由规则 |
 | `strict` | `boolean` | `true` | 严格导出校验 |
 | `logging` | `boolean` | `true` | 控制台日志输出 |
 | `onLog` | `(level, message) => void` | — | 自定义日志接收器 |
@@ -1276,9 +1204,6 @@ npm run deploy
 | 选项 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
 | `routes` | `StaticRoute[]` | **必填** | `{ method, path, handler }` 数组 |
-| `defaultRequiresAuth` | `boolean` | `false` | 全局默认权限 |
-| `forcePublic` | `string[]` | — | 始终公开的路由规则 |
-| `forceProtected` | `string[]` | — | 始终受保护的路由规则 |
 | `logging` | `boolean` | `true` | 控制台日志输出 |
 | `onLog` | `(level, message) => void` | — | 自定义日志接收器 |
 
@@ -1345,7 +1270,7 @@ npx auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--
 ```typescript
 createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
   handler: RouteHandler<TCtx, TRes>,
-  meta?: TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>,
+  meta?: TMeta & Pick<RouteMeta, 'description'>,
   middlewares?: RouteMiddleware<TCtx>[]
 ): RouteConfig<TCtx, TRes, TMeta>
 ```
@@ -1356,7 +1281,6 @@ createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `requiresAuth` | `boolean` | 兼容分类标记，不执行认证 |
 | `description` | `string` | 路由描述 |
 | `[key: string]` | `unknown` | 任意自定义元数据 |
 

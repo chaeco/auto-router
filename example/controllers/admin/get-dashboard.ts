@@ -1,4 +1,4 @@
-// GET /api/admin/dashboard — admin route
+// GET /api/admin/dashboard — admin area; app.ts guards /api/admin/ before routing.
 import { createHandler } from '@chaeco/auto-router'
 
 export default createHandler(
@@ -8,5 +8,5 @@ export default createHandler(
       system: { status: 'healthy', uptime: '7d 12h' },
     }
   },
-  { requiresAuth: true, description: 'Admin dashboard', audit: true }
+  { description: 'Admin dashboard', audit: true }
 )

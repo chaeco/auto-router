@@ -1,4 +1,5 @@
 import type { AppLike, RouteConfig, RouteHandler } from './handler'
+import type { LogFn } from './log'
 import { validateRouteName } from './parse-route'
 import { compareRouteOrder } from './route-order'
 import { createRegistration } from './route-registration'
@@ -17,28 +18,22 @@ export interface StaticRoute {
 export interface StaticAutoRouterOptions {
   /** Static route list. */
   routes: StaticRoute[]
-  /** Global default auth requirement. */
-  defaultRequiresAuth?: boolean
-  /** Routes forced public. */
-  forcePublic?: string[]
-  /** Routes forced protected. */
-  forceProtected?: string[]
   /** Whether to print registration logs. */
   logging?: boolean
   /** Custom log sink. */
-  onLog?: (level: 'info' | 'warn' | 'error', message: string) => void
+  onLog?: LogFn
 }
 
 /** Static router plugin for runtimes without filesystem access. */
 export function staticAutoRouter(options: StaticAutoRouterOptions) {
-  const { routes, defaultRequiresAuth = false, logging = true } = options
+  const { routes, logging = true } = options
 
   return async function (app: AppLike<object>) {
     if (!app) {
       throw new Error('Static auto-router plugin requires an application instance')
     }
 
-    const { log, register, summarize } = createRegistration(app, { ...options, defaultRequiresAuth, logging })
+    const { log, register, summarize } = createRegistration(app, { logging, onLog: options.onLog })
     log('info', `🔄 Loading ${routes.length} static routes`)
 
     for (const route of [...routes].sort(compareRouteOrder)) {

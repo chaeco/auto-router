@@ -378,10 +378,10 @@ function discoverRoutes(dir, { prefix, ignore, ext = 'both', log }) {
  *    export default async (ctx) => { ctx.body = { success: true } }
  *
  * 2. createHandler wrapper (for routes that need metadata):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
+ *    export default createHandler(async (ctx) => { ... }, { description: 'List users' })
  *
- * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
+ * 3. createHandler with route-level middlewares (e.g. an auth guard or @hoajs/zod):
+ *    export default createHandler(async (ctx) => { ... }, { description: 'Admin' }, [authGuard])
  */
 function createHandler(handler, meta, middlewares) {
     const config = {
@@ -403,136 +403,13 @@ function isRouteConfig(obj) {
         obj.__routeConfigBrand === true);
 }
 
-/**
- * Match a route against a filter pattern.
- *
- * Pattern formats:
- * - Path only (matches all methods): '/api/users', '/api/admin/*'
- * - Method + path (matches specific method): 'GET /api/users', 'POST /api/auth/login'
- *
- * Path matching rules:
- * - Exact match (with or without prefix): '/users' matches '/api/users'
- * - Wildcard suffix: '/api/admin/*' matches '/api/admin/foo' and '/api/admin/foo/bar' but NOT '/api/admin' itself
- */
-const HTTP_METHODS_UPPER = HTTP_METHODS.map(m => m.toUpperCase());
-function matchesFilter(routePath, routeMethod, pattern, prefix) {
-    let patternMethod;
-    let pathPattern = pattern;
-    const spaceIndex = pattern.indexOf(' ');
-    if (spaceIndex !== -1) {
-        const maybeMethod = pattern.slice(0, spaceIndex).toUpperCase();
-        if (HTTP_METHODS_UPPER.includes(maybeMethod)) {
-            patternMethod = maybeMethod;
-            pathPattern = pattern.slice(spaceIndex + 1);
-        }
-    }
-    if (patternMethod && patternMethod !== routeMethod.toUpperCase()) {
-        return false;
-    }
-    const isWildcard = pathPattern.endsWith('/*');
-    const basePattern = isWildcard ? pathPattern.slice(0, -2) : pathPattern;
-    const candidatePaths = [routePath];
-    if (prefix && routePath.startsWith(prefix)) {
-        const stripped = routePath.slice(prefix.length) || '/';
-        candidatePaths.push(stripped);
-    }
-    for (const candidate of candidatePaths) {
-        if (isWildcard) {
-            if (candidate.startsWith(basePattern + '/')) {
-                return true;
-            }
-        }
-        else {
-            if (candidate === basePattern) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-/**
- * Shared auth resolution and force-pattern tracking for auto-router.
- */
-/**
- * Resolve the `requiresAuth` state for a single route.
- *
- * Priority: explicit meta > forceProtected > forcePublic > defaultRequiresAuth
- */
-function resolveAuth(options) {
-    const { routePath, method, routeMeta, defaultRequiresAuth, forcePublic, forceProtected, prefix } = options;
-    const matchedPublicPattern = forcePublic?.find(pattern => matchesFilter(routePath, method, pattern, prefix));
-    const matchedProtectedPattern = forceProtected?.find(pattern => matchesFilter(routePath, method, pattern, prefix));
-    if (routeMeta?.requiresAuth !== undefined) {
-        return { requiresAuth: routeMeta.requiresAuth, matchedPublicPattern, matchedProtectedPattern };
-    }
-    if (matchedProtectedPattern) {
-        return { requiresAuth: true, matchedPublicPattern, matchedProtectedPattern };
-    }
-    if (matchedPublicPattern) {
-        return { requiresAuth: false, matchedPublicPattern, matchedProtectedPattern };
-    }
-    return { requiresAuth: defaultRequiresAuth, matchedPublicPattern, matchedProtectedPattern };
-}
-/**
- * Track forcePublic/forceProtected pattern matches, conflicts, and overrides,
- * then emit structured warnings at the end of route registration.
- */
-class ForcePatternTracker {
-    constructor() {
-        this.matchedForcePublicPatterns = new Set();
-        this.matchedForceProtectedPatterns = new Set();
-        this.overriddenByMeta = [];
-        this.conflictRoutes = [];
-    }
-    /** Record a forcePublic/forceProtected pattern match. */
-    addMatch(publicPattern, protectedPattern) {
-        if (publicPattern)
-            this.matchedForcePublicPatterns.add(publicPattern);
-        if (protectedPattern)
-            this.matchedForceProtectedPatterns.add(protectedPattern);
-    }
-    /** Record a conflict where both forcePublic and forceProtected matched the same route. */
-    addConflict(route, publicPattern, protectedPattern) {
-        this.conflictRoutes.push({ route, publicPattern, protectedPattern });
-    }
-    /** Record an override where explicit createHandler meta overrode a force pattern. */
-    addOverride(route, pattern, type) {
-        this.overriddenByMeta.push({ route, pattern, type });
-    }
-    /** Emit warnings for conflicts, overrides, and unmatched patterns. */
-    logWarnings(log, forcePublic, forceProtected) {
-        for (const { route, publicPattern, protectedPattern } of this.conflictRoutes) {
-            log('warn', `⚠️  Route "${route}" matched both forcePublic ("${publicPattern}") and forceProtected ("${protectedPattern}") — forceProtected wins`);
-        }
-        for (const { route, pattern, type } of this.overriddenByMeta) {
-            log('warn', `⚠️  ${type} pattern "${pattern}" matched "${route}" but has no effect — route has explicit createHandler meta`);
-        }
-        if (forcePublic) {
-            for (const pattern of forcePublic) {
-                if (!this.matchedForcePublicPatterns.has(pattern)) {
-                    log('warn', `⚠️  forcePublic pattern "${pattern}" did not match any registered route (check for typos or outdated config)`);
-                }
-            }
-        }
-        if (forceProtected) {
-            for (const pattern of forceProtected) {
-                if (!this.matchedForceProtectedPatterns.has(pattern)) {
-                    log('warn', `⚠️  forceProtected pattern "${pattern}" did not match any registered route (check for typos or outdated config)`);
-                }
-            }
-        }
-    }
-}
-
 // Pending framework promises coordinate overlapping plugin installs. They are not registrations.
 const pendingByApp = new WeakMap();
 function createRegistration(app, options) {
-    const routes = app.$routes ?? (app.$routes = { publicRoutes: [], protectedRoutes: [], all: [] });
+    const routes = app.$routes ?? (app.$routes = { all: [] });
     const keys = app.$registeredRoutes ?? (app.$registeredRoutes = new Set());
     const pending = pendingByApp.get(app) ?? new Map();
     pendingByApp.set(app, pending);
-    const tracker = new ForcePatternTracker();
     const log = options.onLog ?? ((level, message) => {
         if (options.logging)
             console[level === 'info' ? 'log' : level](message);
@@ -558,11 +435,8 @@ function createRegistration(app, options) {
         }
         if (skipDuplicate(route, key))
             return;
-        const { requiresAuth, matchedPublicPattern, matchedProtectedPattern } = resolveAuth({
-            ...options, routePath: path, method, routeMeta: meta,
-        });
-        // The framework is the commit boundary. Don't reserve the key or report an
-        // auth match, a route or a success line if it rejects this candidate.
+        // The framework is the commit boundary. Don't reserve the key or report a
+        // route or a success line if it rejects this candidate.
         try {
             const result = app[method.toLowerCase()](path, ...(middlewares ?? []), handler);
             // Some frameworks return the (thenable) app itself, not a registration promise.
@@ -583,35 +457,19 @@ function createRegistration(app, options) {
             return;
         }
         keys.add(key);
-        const entry = { method: method.toUpperCase(), path };
-        const info = { ...entry, requiresAuth };
+        const info = { method: method.toUpperCase(), path };
         if (meta)
             info.meta = meta;
         routes.all.push(info);
-        const group = requiresAuth ? routes.protectedRoutes : routes.publicRoutes;
-        group.push(entry);
-        tracker.addMatch(matchedPublicPattern, matchedProtectedPattern);
-        if (meta?.requiresAuth !== undefined) {
-            if (matchedProtectedPattern)
-                tracker.addOverride(path, matchedProtectedPattern, 'forceProtected');
-            else if (matchedPublicPattern)
-                tracker.addOverride(path, matchedPublicPattern, 'forcePublic');
-        }
-        else if (matchedPublicPattern && matchedProtectedPattern) {
-            tracker.addConflict(path, matchedPublicPattern, matchedProtectedPattern);
-        }
-        log('info', `✅ ${entry.method.padEnd(7)} ${path}${requiresAuth ? ' 🔒' : ''}`);
+        log('info', `✅ ${info.method.padEnd(7)} ${path}`);
     }
     function summarize() {
-        tracker.logWarnings(log, options.forcePublic, options.forceProtected);
         log('info', '📋 Registered routes:');
         if (!routes.all.length) {
             log('warn', '⚠️  No routes registered!');
         }
         else {
             log('info', `   Total: ${routes.all.length}`);
-            log('info', `   Public: ${routes.publicRoutes.length}`);
-            log('info', `   Protected: ${routes.protectedRoutes.length}`);
         }
     }
     return { log, register, skipDuplicate, summarize };
@@ -706,15 +564,6 @@ async function loadRoutes(app, configs) {
  * Options:
  *   - dir: Controller directory path (default: './controllers')
  *   - prefix: API route prefix, supports string or array (default: '/api')
- *   - defaultRequiresAuth: Global default permission requirement (default: false)
- *     false: All interfaces are public by default, unless explicitly set requiresAuth: true
- *     true: All interfaces are protected by default, unless explicitly set requiresAuth: false
- *   - forcePublic: Routes always treated as public, regardless of defaultRequiresAuth
- *     Supports exact paths (with or without prefix) and wildcard suffix /*
- *     Priority: createHandler explicit meta > forceProtected/forcePublic > defaultRequiresAuth
- *   - forceProtected: Routes always treated as protected, regardless of defaultRequiresAuth
- *     Same pattern rules as forcePublic
- *     When a route matches both forcePublic and forceProtected, forceProtected wins
  *   - strict: Strict mode (default: true)
  *     true: Only allow pure function and createHandler export methods
  *     false: Allow ordinary object { handler, meta } export method, but will show warning
@@ -735,8 +584,8 @@ async function loadRoutes(app, configs) {
  *
  *   // Merged configuration
  *   app.extend(autoRouter([
- *     { dir: './controllers/admin', prefix: '/api/admin', defaultRequiresAuth: false },
- *     { dir: './controllers/client', prefix: '/api/client', defaultRequiresAuth: true }
+ *     { dir: './controllers/admin', prefix: '/api/admin' },
+ *     { dir: './controllers/client', prefix: '/api/client' }
  *   ]))
  */
 function autoRouter(options = {}) {
@@ -753,11 +602,8 @@ function autoRouter(options = {}) {
             expandedOptionsArray.push({
                 dir: config.dir || './controllers',
                 prefix: normalizedPrefix,
-                defaultRequiresAuth: config.defaultRequiresAuth ?? false,
                 strict: config.strict ?? true,
                 logging: config.logging ?? true,
-                forcePublic: config.forcePublic,
-                forceProtected: config.forceProtected,
                 ignore,
                 onLog: config.onLog,
             });
@@ -773,12 +619,12 @@ function autoRouter(options = {}) {
 
 /** Static router plugin for runtimes without filesystem access. */
 function staticAutoRouter(options) {
-    const { routes, defaultRequiresAuth = false, logging = true } = options;
+    const { routes, logging = true } = options;
     return async function (app) {
         if (!app) {
             throw new Error('Static auto-router plugin requires an application instance');
         }
-        const { log, register, summarize } = createRegistration(app, { ...options, defaultRequiresAuth, logging });
+        const { log, register, summarize } = createRegistration(app, { logging, onLog: options.onLog });
         log('info', `🔄 Loading ${routes.length} static routes`);
         for (const route of [...routes].sort(compareRouteOrder)) {
             const { path: routePath, handler } = route;

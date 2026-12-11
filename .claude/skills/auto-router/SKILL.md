@@ -1,6 +1,6 @@
 ---
 name: auto-router
-description: File-based automatic router for Node.js frameworks. Use when creating routes, controllers, or API endpoints in projects using @chaeco/auto-router. Handles file naming ([method]-[route].ts), dynamic params ([param] syntax), createHandler exports, auth config (defaultRequiresAuth, forcePublic/forceProtected), and nested directory routing.
+description: File-based automatic router for Node.js frameworks. Use when creating routes, controllers, or API endpoints in projects using @chaeco/auto-router. Handles file naming ([method]-[route].ts), dynamic params ([param] syntax), createHandler exports and metadata pass-through, and nested directory routing. Routing only — authentication stays in application middleware.
 ---
 
 # Auto Router
@@ -37,61 +37,66 @@ export default async (ctx) => {
 ### Exports — three forms
 
 ```typescript
-// Form 1: Pure function (inherits global defaultRequiresAuth)
+// Form 1: Pure function (no metadata)
 export default async (ctx) => { ... }
 
-// Form 2: createHandler (explicit per-route meta)
+// Form 2: createHandler (custom metadata, passed through untouched)
 import { createHandler } from '@chaeco/auto-router'
-export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
+export default createHandler(async (ctx) => { ... }, { description: 'List users', audit: true })
 
 // Form 3: createHandler + route-level middlewares (e.g. @hoajs/zod)
 import { z, zodValidator } from '@hoajs/zod'
 export default createHandler(
   async (ctx) => { ... },
-  { requiresAuth: true },
+  { description: 'Login' },
   [zodValidator({ body: z.object({ username: z.string() }) })]
 )
 ```
 
-### Auth — three priority tiers
+### Auth — the application's job
 
+The router only registers routes. It never decides which routes are public or protected, and it has no auth options:
+
+```typescript
+app.extend(autoRouter({ dir: './controllers', prefix: '/api' }))
 ```
-explicit meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresAuth
+
+Authentication is plain application middleware. Install a guard before registering routes (Node runs middleware in registration order, and each route is itself a middleware), or attach it to one route through `createHandler`'s third argument:
+
+```typescript
+app.use(async (ctx, next) => {
+  if (!ctx.state.user) { ctx.res.status = 401; return }
+  await next()
+})
+await autoRouter({ dir: './controllers' })(app)
 ```
 
-| Mode | Setting | Effect |
-|------|---------|--------|
-| Blacklist | `defaultRequiresAuth: false` | Public by default, mark protected routes |
-| Whitelist | `defaultRequiresAuth: true` | Protected by default, mark public routes |
-
-`forcePublic` / `forceProtected` are bulk pattern-based overrides. When a route matches both, `forceProtected` wins.
+`meta` is inert data: `app.$routes.all[].meta` carries whatever you declared, and nothing in the router reads it. Use it for descriptions, tags, audit flags — enforcement must live in middleware.
 
 ### Runtime contract
 
 - Sort literals before parameters **within one install**, including merged configs. Separate installs do not move existing host routes. Await the plugin before serving.
-- Node records authored metadata in `app.$routes.all[].meta`; absent/empty meta is not “public”. The resolved `requiresAuth` classifies routes but never authenticates a request.
-- Worker has no request-time meta or Node auth groups. Use `ctx.params` on Worker, `ctx.req.params` on Hoa with its router and `req.params` on Express. Middleware signatures are not adapted.
+- `app.$routes.all` is the only registry: `{ method, path, meta? }` per registered route. Metadata is passed through verbatim; it is never classified or enforced.
 - Worker: await or return `next()` at most once. Await-only forwards the downstream value, an explicit return overrides it, and a nullish final result uses `ctx.res`. An explicit Response is returned intact.
 - Worker ignores empty path segments for matching and duplicate checks. `onDuplicate(kept, skipped)` reports hand-written collisions; the CLI's `--fail-on-duplicate` makes generated collisions fail CI.
 
 ## Workflows
 
-### Adding a new public GET endpoint
+### Adding a new GET endpoint
 
 1. Create file: `controllers/get-{name}.ts`
-2. Export a pure async function
-3. If `defaultRequiresAuth: true`, wrap with `createHandler(fn, { requiresAuth: false })`
+2. Export a pure async function (add `createHandler(fn, meta)` only when you need metadata)
 
-### Adding a protected POST endpoint with url params
+### Adding a POST endpoint with url params
 
 1. Use nested dirs if >2 params: `controllers/{resource}/[id]/{action}/post.ts`
 2. Or flat file: `controllers/post-{resource}-[id]-{action}.ts`
-3. Export with `createHandler(fn, { requiresAuth: true })`
+3. Export with `createHandler(fn, { description: '...' }, [middlewares])` when the route needs metadata or its own middleware
 
-### Adding bulk admin auth overrides
+### Guarding a route
 
-1. Use `forceProtected: ['/api/admin/*']` in config
-2. No per-file `createHandler` needed — all admin routes protected
+1. Global guard: `app.use(guard)` **before** `await autoRouter(...)(app)`
+2. Per-route guard: `createHandler(fn, meta, [guard])` — the router passes middlewares straight to `app[method](path, ...middlewares, handler)`
 
 ### Bootstrapping router config
 
@@ -99,8 +104,6 @@ explicit meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresA
 app.extend(autoRouter({
   dir: './controllers',
   prefix: ['/api', '/v1'],   // multi-prefix if needed
-  defaultRequiresAuth: false, // blacklist mode
-  forceProtected: ['/api/admin/*', 'POST /api/users'],
   ignore: ['^__'],           // skip __-prefixed files/folders (regex on entry name)
 }))
 ```

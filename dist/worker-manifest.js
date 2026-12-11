@@ -6,10 +6,10 @@
  *    export default async (ctx) => { ctx.body = { success: true } }
  *
  * 2. createHandler wrapper (for routes that need metadata):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
+ *    export default createHandler(async (ctx) => { ... }, { description: 'List users' })
  *
- * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
+ * 3. createHandler with route-level middlewares (e.g. an auth guard or @hoajs/zod):
+ *    export default createHandler(async (ctx) => { ... }, { description: 'Admin' }, [authGuard])
  */
 /** Check if a value is a RouteConfig object created by createHandler(). */
 function isRouteConfig(obj) {

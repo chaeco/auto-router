@@ -35,8 +35,6 @@ describe('autoRouter', () => {
       get: jest.fn(),
       post: jest.fn(),
       $routes: {
-        publicRoutes: [],
-        protectedRoutes: [],
         all: [],
       },
     }
@@ -50,7 +48,6 @@ describe('autoRouter', () => {
 
     expect(mockApp.$routes).toBeDefined()
     expect(mockApp.$routes.all).toHaveLength(3)
-    expect(mockApp.$routes.publicRoutes).toHaveLength(3) // Since defaultRequiresAuth: false
   })
 
   it('should handle default options', async () => {
@@ -109,7 +106,6 @@ describe('autoRouter', () => {
     // Load admin routes
     const adminRouter = autoRouter({
       dir: adminDir,
-      defaultRequiresAuth: false,
       prefix: '/api/admin',
     })
     await adminRouter(mockApp)
@@ -117,7 +113,6 @@ describe('autoRouter', () => {
     // Load client routes
     const clientRouter = autoRouter({
       dir: clientDir,
-      defaultRequiresAuth: true,
       prefix: '/api/client',
     })
     await clientRouter(mockApp)
@@ -133,8 +128,6 @@ describe('autoRouter', () => {
     // Verify route metadata
     expect(mockApp.$routes).toBeDefined()
     expect(mockApp.$routes!.all).toHaveLength(4)
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(2) // admin routes are public
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(2) // client routes are protected
 
     // Cleanup
     rmSync(adminDir, { recursive: true, force: true })
@@ -218,12 +211,10 @@ describe('autoRouter', () => {
     const router = autoRouter([
       {
         dir: mergedAdminDir,
-        defaultRequiresAuth: false,
         prefix: '/api/admin',
       },
       {
         dir: mergedClientDir,
-        defaultRequiresAuth: true,
         prefix: '/api/client',
       },
     ])
@@ -238,8 +229,6 @@ describe('autoRouter', () => {
     // Verify route metadata
     expect(mockApp.$routes).toBeDefined()
     expect(mockApp.$routes!.all).toHaveLength(2)
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(1) // admin route is public
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1) // client route is protected
 
     // Cleanup
     rmSync(mergedAdminDir, { recursive: true, force: true })
@@ -801,226 +790,6 @@ describe('autoRouter', () => {
     consoleSpy.mockRestore()
   })
 
-  it('should enforce forceProtected route as auth-required (overrides defaultRequiresAuth: false)', async () => {
-    const fpDir = join(process.cwd(), '__tests__', 'controllers-force-protected')
-    mkdirSync(fpDir, { recursive: true })
-    writeFileSync(join(fpDir, 'get-profile.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: fpDir,
-      prefix: '/api',
-      defaultRequiresAuth: false,
-      forceProtected: ['/api/profile'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(0)
-
-    consoleSpy.mockRestore()
-    rmSync(fpDir, { recursive: true, force: true })
-  })
-
-  it('should enforce forcePublic route as public (overrides defaultRequiresAuth: true)', async () => {
-    const fpubDir = join(process.cwd(), '__tests__', 'controllers-force-public')
-    mkdirSync(fpubDir, { recursive: true })
-    writeFileSync(join(fpubDir, 'get-docs.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: fpubDir,
-      prefix: '/api',
-      defaultRequiresAuth: true,
-      forcePublic: ['/api/docs'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(0)
-
-    consoleSpy.mockRestore()
-    rmSync(fpubDir, { recursive: true, force: true })
-  })
-
-  it('should warn when route matches both forcePublic and forceProtected (forceProtected wins)', async () => {
-    const conflictDir = join(process.cwd(), '__tests__', 'controllers-force-conflict')
-    mkdirSync(conflictDir, { recursive: true })
-    writeFileSync(join(conflictDir, 'get-auth.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { })
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: conflictDir,
-      prefix: '/api',
-      forcePublic: ['/api/auth'],
-      forceProtected: ['/api/auth'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('matched both forcePublic'))
-
-    warnSpy.mockRestore()
-    logSpy.mockRestore()
-    rmSync(conflictDir, { recursive: true, force: true })
-  })
-
-  it('should warn when createHandler explicit meta overrides forceProtected pattern', async () => {
-    const metaDir = join(process.cwd(), '__tests__', 'controllers-meta-override-prot')
-    mkdirSync(metaDir, { recursive: true })
-    // Simulate createHandler output: __routeConfigBrand marks it as a RouteConfig
-    writeFileSync(
-      join(metaDir, 'get-open.js'),
-      'export default { handler: async (ctx) => {}, meta: { requiresAuth: false }, __routeConfigBrand: true }'
-    )
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { })
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: metaDir,
-      prefix: '/api',
-      forceProtected: ['/api/open'],
-    })(mockApp)
-
-    // Explicit meta (requiresAuth: false) wins over forceProtected
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(1)
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('has no effect'))
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('forceProtected'))
-
-    warnSpy.mockRestore()
-    logSpy.mockRestore()
-    rmSync(metaDir, { recursive: true, force: true })
-  })
-
-  it('should warn when createHandler explicit meta overrides forcePublic pattern', async () => {
-    const metaPubDir = join(process.cwd(), '__tests__', 'controllers-meta-override-pub')
-    mkdirSync(metaPubDir, { recursive: true })
-    writeFileSync(
-      join(metaPubDir, 'get-secure.js'),
-      'export default { handler: async (ctx) => {}, meta: { requiresAuth: true }, __routeConfigBrand: true }'
-    )
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { })
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: metaPubDir,
-      prefix: '/api',
-      forcePublic: ['/api/secure'],
-    })(mockApp)
-
-    // Explicit meta (requiresAuth: true) wins over forcePublic
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('has no effect'))
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('forcePublic'))
-
-    warnSpy.mockRestore()
-    logSpy.mockRestore()
-    rmSync(metaPubDir, { recursive: true, force: true })
-  })
-
-  it('should warn when forcePublic pattern never matches any registered route', async () => {
-    const fpNoMatchDir = join(process.cwd(), '__tests__', 'controllers-fp-nomatch')
-    mkdirSync(fpNoMatchDir, { recursive: true })
-    writeFileSync(join(fpNoMatchDir, 'get-test.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { })
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: fpNoMatchDir,
-      prefix: '/api',
-      forcePublic: ['/api/nonexistent-route'],
-    })(mockApp)
-
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('forcePublic pattern "/api/nonexistent-route" did not match any registered route')
-    )
-
-    warnSpy.mockRestore()
-    logSpy.mockRestore()
-    rmSync(fpNoMatchDir, { recursive: true, force: true })
-  })
-
-  it('should warn when forceProtected pattern never matches any registered route', async () => {
-    const fprotNoMatchDir = join(process.cwd(), '__tests__', 'controllers-fprot-nomatch')
-    mkdirSync(fprotNoMatchDir, { recursive: true })
-    writeFileSync(join(fprotNoMatchDir, 'get-test.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => { })
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: fprotNoMatchDir,
-      prefix: '/api',
-      forceProtected: ['/api/nonexistent-route'],
-    })(mockApp)
-
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('forceProtected pattern "/api/nonexistent-route" did not match any registered route')
-    )
-
-    warnSpy.mockRestore()
-    logSpy.mockRestore()
-    rmSync(fprotNoMatchDir, { recursive: true, force: true })
-  })
-
-  it('should match forcePublic/forceProtected via method-prefix pattern', async () => {
-    const methodPatternDir = join(process.cwd(), '__tests__', 'controllers-method-pattern')
-    mkdirSync(methodPatternDir, { recursive: true })
-    writeFileSync(join(methodPatternDir, 'get-users.js'), 'export default async (ctx) => {}')
-    writeFileSync(join(methodPatternDir, 'post-users.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), post: jest.fn(), $routes: undefined }
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: methodPatternDir,
-      prefix: '/api',
-      defaultRequiresAuth: false,
-      forceProtected: ['POST /api/users'], // only POST protected, GET stays public
-    })(mockApp)
-
-    const protectedRoutes = mockApp.$routes!.protectedRoutes
-    const publicRoutes = mockApp.$routes!.publicRoutes
-    expect(protectedRoutes.some((r: any) => r.method === 'POST' && r.path === '/api/users')).toBe(true)
-    expect(publicRoutes.some((r: any) => r.method === 'GET' && r.path === '/api/users')).toBe(true)
-
-    logSpy.mockRestore()
-    rmSync(methodPatternDir, { recursive: true, force: true })
-  })
-
-  it('should match wildcard forceProtected pattern (covers isWildcard return true branch)', async () => {
-    const wildcardDir = join(process.cwd(), '__tests__', 'controllers-wildcard')
-    const subDir = join(wildcardDir, 'admin')
-    mkdirSync(subDir, { recursive: true })
-    writeFileSync(join(subDir, 'get-users.js'), 'export default async (ctx) => {}')
-
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-    const logSpy = jest.spyOn(console, 'log').mockImplementation(() => { })
-
-    await autoRouter({
-      dir: wildcardDir,
-      prefix: '/api',
-      defaultRequiresAuth: false,
-      forceProtected: ['/api/admin/*'],  // wildcard matches /api/admin/users
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.protectedRoutes[0].path).toBe('/api/admin/users')
-
-    logSpy.mockRestore()
-    rmSync(wildcardDir, { recursive: true, force: true })
-  })
 
   it('should skip file silently when default export is null', async () => {
     const nullDir = join(process.cwd(), '__tests__', 'controllers-null-export')

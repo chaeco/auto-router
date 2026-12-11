@@ -1,18 +1,22 @@
 import { loadRoutes, type LoadRoutesOptions } from './load-routes'
 import type { AppLike } from './handler'
+import type { LogFn } from './log'
 import { compileIgnorePatterns, type IgnorePattern } from './ignore'
 
-/** Single auto-router configuration options. */
+/**
+ * Single auto-router configuration options.
+ *
+ * The router only registers routes: it never decides which routes are public
+ * or protected. Authentication and authorization belong to your own (global or
+ * route-level) middleware.
+ */
 export interface AutoRouterOptions {
   dir?: string
   prefix?: string | string[]
-  defaultRequiresAuth?: boolean
   strict?: boolean
   logging?: boolean
-  forcePublic?: string[]
-  forceProtected?: string[]
   ignore?: IgnorePattern[]
-  onLog?: (level: 'info' | 'warn' | 'error', message: string) => void
+  onLog?: LogFn
 }
 
 /**
@@ -23,15 +27,6 @@ export interface AutoRouterOptions {
  * Options:
  *   - dir: Controller directory path (default: './controllers')
  *   - prefix: API route prefix, supports string or array (default: '/api')
- *   - defaultRequiresAuth: Global default permission requirement (default: false)
- *     false: All interfaces are public by default, unless explicitly set requiresAuth: true
- *     true: All interfaces are protected by default, unless explicitly set requiresAuth: false
- *   - forcePublic: Routes always treated as public, regardless of defaultRequiresAuth
- *     Supports exact paths (with or without prefix) and wildcard suffix /*
- *     Priority: createHandler explicit meta > forceProtected/forcePublic > defaultRequiresAuth
- *   - forceProtected: Routes always treated as protected, regardless of defaultRequiresAuth
- *     Same pattern rules as forcePublic
- *     When a route matches both forcePublic and forceProtected, forceProtected wins
  *   - strict: Strict mode (default: true)
  *     true: Only allow pure function and createHandler export methods
  *     false: Allow ordinary object { handler, meta } export method, but will show warning
@@ -52,8 +47,8 @@ export interface AutoRouterOptions {
  *
  *   // Merged configuration
  *   app.extend(autoRouter([
- *     { dir: './controllers/admin', prefix: '/api/admin', defaultRequiresAuth: false },
- *     { dir: './controllers/client', prefix: '/api/client', defaultRequiresAuth: true }
+ *     { dir: './controllers/admin', prefix: '/api/admin' },
+ *     { dir: './controllers/client', prefix: '/api/client' }
  *   ]))
  */
 export function autoRouter(
@@ -75,11 +70,8 @@ export function autoRouter(
       expandedOptionsArray.push({
         dir: config.dir || './controllers',
         prefix: normalizedPrefix,
-        defaultRequiresAuth: config.defaultRequiresAuth ?? false,
         strict: config.strict ?? true,
         logging: config.logging ?? true,
-        forcePublic: config.forcePublic,
-        forceProtected: config.forceProtected,
         ignore,
         onLog: config.onLog,
       })

@@ -1,4 +1,5 @@
-// GET /api/admin/users — admin: list all users
+// GET /api/admin/users — admin: list all users. `roles` is application metadata
+// carried through the registry; enforcement lives in app.ts, not in the router.
 import { createHandler } from '@chaeco/auto-router'
 
 export default createHandler(
@@ -10,5 +11,5 @@ export default createHandler(
       ],
     }
   },
-  { requiresAuth: true, roles: ['admin'] }
+  { description: 'List every user', roles: ['admin'] }
 )

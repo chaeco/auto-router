@@ -26,37 +26,27 @@ type RouteHandler<TCtx = any, TRes = void> = [
 type RouteMiddleware<TCtx = any> = (ctx: TCtx, next: () => Promise<any> | any) => Promise<any> | any;
 /**
  * Route metadata interface
- * Used to define additional properties of routes, such as permission authentication requirements
+ * Free-form metadata attached to a route via createHandler and carried through
+ * to the routes registry. The router never interprets it — authentication and
+ * authorization are the application's own middleware concern.
  */
 interface RouteMeta {
-    /**
-     * Legacy route classification flag; does not enforce authentication.
-     */
-    requiresAuth?: boolean;
     /** Route description */
     description?: string;
     /** Other custom metadata */
     [key: string]: unknown;
 }
-type DeclaredMeta<TMeta extends object> = TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>;
+type DeclaredMeta<TMeta extends object> = TMeta & Pick<RouteMeta, 'description'>;
 /** Route information interface */
 interface RouteInfo<TMeta extends object = RouteMeta> {
     method: string;
     path: string;
-    requiresAuth?: boolean;
     /** Route metadata provided via createHandler (summary, tags, description, etc.) */
     meta?: DeclaredMeta<TMeta>;
 }
 /** Application routes registry interface */
 interface AppRoutesRegistry<TMeta extends object = RouteMeta> {
-    publicRoutes: Array<{
-        method: string;
-        path: string;
-    }>;
-    protectedRoutes: Array<{
-        method: string;
-        path: string;
-    }>;
+    /** Every registered route, in registration order. */
     all: RouteInfo<TMeta>[];
 }
 /** Minimal application interface that auto-router attaches to. */
@@ -83,14 +73,23 @@ interface RouteConfig<TCtx = any, TRes = void, TMeta extends object = RouteMeta>
  *    export default async (ctx) => { ctx.body = { success: true } }
  *
  * 2. createHandler wrapper (for routes that need metadata):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
+ *    export default createHandler(async (ctx) => { ... }, { description: 'List users' })
  *
- * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
+ * 3. createHandler with route-level middlewares (e.g. an auth guard or @hoajs/zod):
+ *    export default createHandler(async (ctx) => { ... }, { description: 'Admin' }, [authGuard])
  */
 declare function createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(handler: RouteHandler<TCtx, TRes>, meta?: DeclaredMeta<TMeta>, middlewares?: RouteMiddleware<TCtx>[]): RouteConfig<TCtx, TRes, TMeta>;
 /** Check if a value is a RouteConfig object created by createHandler(). */
 declare function isRouteConfig(obj: unknown): obj is RouteConfig;
+
+/**
+ * Shared log sink signature.
+ *
+ * Route discovery (`scan-controllers`) and route registration
+ * (`route-registration`) both report progress through this callback, and the
+ * `onLog` option on every public entry point accepts it directly.
+ */
+type LogFn = (level: 'info' | 'warn' | 'error', message: string) => void;
 
 /**
  * Ignore-pattern helpers shared by the auto-router scanner and the
@@ -111,17 +110,20 @@ interface IgnorePatternEntry {
 }
 type IgnorePattern = string | RegExp | IgnorePatternEntry;
 
-/** Single auto-router configuration options. */
+/**
+ * Single auto-router configuration options.
+ *
+ * The router only registers routes: it never decides which routes are public
+ * or protected. Authentication and authorization belong to your own (global or
+ * route-level) middleware.
+ */
 interface AutoRouterOptions {
     dir?: string;
     prefix?: string | string[];
-    defaultRequiresAuth?: boolean;
     strict?: boolean;
     logging?: boolean;
-    forcePublic?: string[];
-    forceProtected?: string[];
     ignore?: IgnorePattern[];
-    onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
+    onLog?: LogFn;
 }
 /**
  * Auto router plugin - factory function
@@ -131,15 +133,6 @@ interface AutoRouterOptions {
  * Options:
  *   - dir: Controller directory path (default: './controllers')
  *   - prefix: API route prefix, supports string or array (default: '/api')
- *   - defaultRequiresAuth: Global default permission requirement (default: false)
- *     false: All interfaces are public by default, unless explicitly set requiresAuth: true
- *     true: All interfaces are protected by default, unless explicitly set requiresAuth: false
- *   - forcePublic: Routes always treated as public, regardless of defaultRequiresAuth
- *     Supports exact paths (with or without prefix) and wildcard suffix /*
- *     Priority: createHandler explicit meta > forceProtected/forcePublic > defaultRequiresAuth
- *   - forceProtected: Routes always treated as protected, regardless of defaultRequiresAuth
- *     Same pattern rules as forcePublic
- *     When a route matches both forcePublic and forceProtected, forceProtected wins
  *   - strict: Strict mode (default: true)
  *     true: Only allow pure function and createHandler export methods
  *     false: Allow ordinary object { handler, meta } export method, but will show warning
@@ -160,8 +153,8 @@ interface AutoRouterOptions {
  *
  *   // Merged configuration
  *   app.extend(autoRouter([
- *     { dir: './controllers/admin', prefix: '/api/admin', defaultRequiresAuth: false },
- *     { dir: './controllers/client', prefix: '/api/client', defaultRequiresAuth: true }
+ *     { dir: './controllers/admin', prefix: '/api/admin' },
+ *     { dir: './controllers/client', prefix: '/api/client' }
  *   ]))
  */
 declare function autoRouter(options?: AutoRouterOptions | AutoRouterOptions[]): (app: AppLike<object>) => Promise<void>;
@@ -179,16 +172,10 @@ interface StaticRoute {
 interface StaticAutoRouterOptions {
     /** Static route list. */
     routes: StaticRoute[];
-    /** Global default auth requirement. */
-    defaultRequiresAuth?: boolean;
-    /** Routes forced public. */
-    forcePublic?: string[];
-    /** Routes forced protected. */
-    forceProtected?: string[];
     /** Whether to print registration logs. */
     logging?: boolean;
     /** Custom log sink. */
-    onLog?: (level: 'info' | 'warn' | 'error', message: string) => void;
+    onLog?: LogFn;
 }
 /** Static router plugin for runtimes without filesystem access. */
 declare function staticAutoRouter(options: StaticAutoRouterOptions): (app: AppLike<object>) => Promise<void>;

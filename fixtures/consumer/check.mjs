@@ -12,7 +12,7 @@ for (const install of [
   const app = { get() {} }
   await install(app)
   assert.deepEqual(app.$routes.all, [{
-    method: 'GET', path: '/sample/hello/:userId', requiresAuth: false, meta: { audit: true },
+    method: 'GET', path: '/sample/hello/:userId', meta: { audit: true },
   }])
 }
 const res = await createWorkerRouter({ routes }).fetch(new Request('https://worker/sample/hello/Ada%20L'), {}, {})

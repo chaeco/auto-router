@@ -1,6 +1,6 @@
 import { resolve } from 'path'
 import { pathToFileURL } from 'url'
-import type { LogFn } from './auth-resolver'
+import type { LogFn } from './log'
 import { discoverRoutes, type DiscoveredRoute } from './scan-controllers'
 import { isRouteConfig, type AppLike, type RouteConfig, type RouteHandler } from './handler'
 import type { CompiledIgnorePattern } from './ignore'
@@ -11,11 +11,8 @@ import { createRegistration } from './route-registration'
 export interface LoadRoutesOptions {
   dir: string
   prefix: string
-  defaultRequiresAuth: boolean
   strict: boolean
   logging: boolean
-  forcePublic?: string[]
-  forceProtected?: string[]
   ignore: CompiledIgnorePattern[]
   onLog?: LogFn
 }

@@ -14,7 +14,7 @@ File-based registration on a Node host, or build a static manifest for a Fetch W
 - 🚀 Zero-config automatic routing from file structure
 - 📁 Nested directory support with automatic path building
 - ⚡ Dynamic parameter `[param]` syntax — single and multi-parameter routes
-- 🔒 Built-in auth metadata (`requiresAuth`) with fine-grained `forcePublic` / `forceProtected` overrides
+- 🧩 Metadata pass-through (`createHandler`) — recorded on the registry, never interpreted; authentication stays in application middleware
 - 🔍 Built-in validation for file naming, parameters, and duplicate routes
 - 📝 Full TypeScript support — `RouteHandler<TCtx, TRes>` generic, framework-agnostic
 - 🛡️ Cross-instance duplicate route detection via shared `app.$registeredRoutes`
@@ -33,7 +33,7 @@ File-based registration on a Node host, or build a static manifest for a Fetch W
 | Matching | For overlapping paths in a batch, register the literal segment before the parameter at the first differing position. Host dispatches. | Same registration rule. Neither plugin reorders routes already on the host. | Same segment priority; case-sensitive literals, case-insensitive method names. Empty segments (including trailing/repeated slashes) do not affect matching **or** identity. |
 | Parameters and duplicates | Keep parameter spelling. Same method + shape: first successful registration on the app wins; report skips via `onLog`. | Same, including across installs on the same app. Host decides slash/case matching. | First declaration wins, even before handler validation. Report both patterns at construction; supply `onDuplicate(kept, skipped)` to collect or throw. |
 | Middleware / errors | Pass `...middlewares, handler` to the host. Invalid exports log and skip (nullish default is a legacy silent skip); ignored files are not evaluated. | Same host call. Invalid handler logs and skips. Host registration failures in either Node entry are reported without recording success. | Wrapped middleware runs before manifest middleware. Invalid matched handlers/middleware and unhandled execution errors go to `onError` (default 500); a miss goes to `notFound` (default 404). |
-| Metadata / auth | After registration: author-supplied `app.$routes.all[i].meta`, resolved classification in `requiresAuth`. | Same. No credentials are checked by registration. | No registry, auth resolution or request-time `ctx.meta`. Supply application middleware or close over a policy when defining a handler. |
+| Metadata | After registration: author-supplied `app.$routes.all[i].meta`. The router never interprets it — auth is application middleware. | Same. | No registry and no request-time `ctx.meta`. Supply application middleware or close over a policy when defining a handler. |
 
 **Host compatibility is capability-specific.** Tests use Hoa 0.4 + `@hoajs/router` 0.3 on Node 20+ for real requests, nested `(ctx, next)` middleware, decoded `ctx.req.params` and host error propagation. Express 5 is tested with a plain `(req, res)` handler, `req.params` and native error handling. There is no translation to/from Express `(req, res, next)`, Koa router middleware, or Fastify hooks. Koa needs a router; other hosts/adapters must implement the registration signature they use. Workers expose `ctx.params` and are tested with the standard Fetch API, not every vendor runtime.
 
@@ -57,7 +57,7 @@ This package includes AI agent skills for Claude Code and OpenAI Codex. After in
 npx auto-router-init-skills
 ```
 
-This copies skill files into your project's `.claude/skills/auto-router/` and `.codex/skills/auto-router/`. AI tools will then enforce file naming rules, export conventions, auth patterns, and best practices when creating routes.
+This copies skill files into your project's `.claude/skills/auto-router/` and `.codex/skills/auto-router/`. AI tools will then enforce file naming rules, export conventions, metadata conventions, and best practices when creating routes.
 
 ---
 
@@ -76,13 +76,10 @@ This copies skill files into your project's `.claude/skills/auto-router/` and `.
   - [Method 2: createHandler wrapper](#method-2-createhandler-wrapper)
   - [Method 3: createHandler with route-level middlewares](#method-3-createhandler-with-route-level-middlewares)
   - [Strict mode](#strict-mode)
-- [Auth & Permissions](#auth--permissions)
-  - [Configuration modes](#configuration-modes)
-  - [forcePublic / forceProtected](#forcepublic--forceprotected)
-  - [Pattern formats](#pattern-formats)
-  - [Priority chain](#priority-chain)
-  - [Conflict resolution](#conflict-resolution)
-  - [Warnings for unused patterns](#warnings-for-unused-patterns)
+- [Authentication (application middleware)](#authentication-application-middleware)
+  - [Global guard](#global-guard)
+  - [Per-route guard](#per-route-guard)
+  - [Migrating from router-level classification](#migrating-from-router-level-classification)
 - [Configuration](#configuration)
   - [Single configuration](#single-configuration)
   - [Prefix array](#prefix-array)
@@ -269,7 +266,7 @@ Directory names follow the same rules, and a param must **span the whole segment
 
 ### Method 1: Pure function
 
-The simplest form. The route inherits the global `defaultRequiresAuth` setting.
+The simplest form. No metadata and no guard — just a handler.
 
 ```typescript
 // controllers/get-users.ts
@@ -280,29 +277,29 @@ export default async (ctx) => {
 
 ### Method 2: createHandler wrapper
 
-Use when you need per-route metadata (auth, description, custom fields).
+Use when you need per-route metadata (description, tags, custom fields).
 
 ```typescript
 import { createHandler } from '@chaeco/auto-router'
 
-// Protected route
+// Route metadata, carried through to app.$routes.all[i].meta
 export default createHandler(
   async (ctx) => {
     ctx.res.body = { success: true, data: { userId: ctx.currentUser?.id } }
   },
-  { requiresAuth: true, description: 'Get current user info' }
+  { description: 'Get current user info', tags: ['Users'] }
 )
 
-// Public route (overrides a global defaultRequiresAuth: true)
+// A second route with different metadata
 export default createHandler(
   async (ctx) => {
     ctx.res.body = { success: true }
   },
-  { requiresAuth: false }
+  { description: 'Health check', tags: ['Ops'] }
 )
 ```
 
-The `meta` object accepts `requiresAuth`, `description`, and any custom `[key: string]: any` fields.
+The `meta` object accepts `description` and any custom `[key: string]: any` fields. Nothing in the router interprets them.
 
 ### Method 3: createHandler with route-level middlewares
 
@@ -350,125 +347,72 @@ autoRouter({ dir: './controllers', strict: false })
 
 ---
 
-## Auth & Permissions
+## Authentication (application middleware)
 
-### Adopting application metadata without changing access
+The router only registers routes. It has **no auth model**: no global default, no
+bulk pattern override, and no auth field on a registered route. Two things follow
+from that:
 
-An absent or empty `meta` means **the author supplied no metadata**, not “public”.
-Read `route.requiresAuth` for the resolved group. Only explicit `meta.requiresAuth`
-overrides force rules; other metadata does not. The plugin neither verifies a token
-nor injects a policy into the request. Enforce access in application/host middleware
-for the matched route; do not compare a concrete URL with a parameterized registry path.
+- **`meta` is inert.** Whatever you pass to `createHandler` lands on
+  `app.$routes.all[i].meta` verbatim — descriptions, tags, roles, audit flags. An
+  absent or empty `meta` means "the author supplied no metadata".
+- **Enforcement is yours.** Guard routes with application middleware: globally with
+  `app.use(...)` before `await autoRouter(...)(app)`, or per route through
+  `createHandler`'s third argument.
 
-For example, keep `defaultRequiresAuth: true`, `forcePublic: ['/health', '/staff']`
-and `forceProtected: ['/staff', '/signup']` during migration:
+### Global guard
 
-| Route | Old declaration → new declaration | Group before → after |
-|---|---|---|
-| /health | no meta → no meta | public → public (forcePublic) |
-| /staff | no meta → `{ audit: 'staff' }` | protected → protected (both match; protected wins) |
-| /signup | `{ requiresAuth: false }` → `{ access: 'public', requiresAuth: false }` | public → public (explicit override) |
-| /inherited | no meta → no meta | protected → protected (default) |
-
-`access` and `audit` are application fields, not built-in policy. If a future release
-moves classification out of the router, migrate defaults, force rules, explicit overrides
-and both group consumers together; first compare the resolved lists. Nothing is removed here.
-
-
-### Configuration modes
-
-**Blacklist mode** (public-by-default): mark only protected routes.
+Hoa (and Koa-style hosts) run middleware in registration order, and every route is
+itself a middleware, so a guard installed before `autoRouter()` runs first:
 
 ```typescript
-autoRouter({ dir: './controllers', defaultRequiresAuth: false })
-```
-
-```typescript
-// Only this route needs an explicit auth marker
-export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
-```
-
-**Whitelist mode** (protected-by-default): mark only public routes.
-
-```typescript
-autoRouter({ dir: './controllers', defaultRequiresAuth: true })
-```
-
-```typescript
-// Only this route needs an explicit public marker
-export default createHandler(async (ctx) => { ... }, { requiresAuth: false })
-```
-
-### forcePublic / forceProtected
-
-Bulk auth overrides that apply across many routes at once, **independent of `defaultRequiresAuth`**.
-
-```typescript
-autoRouter({
-  dir: './controllers',
-  prefix: '/api',
-  defaultRequiresAuth: true,         // protected by default
-  forcePublic: [
-    '/api/auth/login',               // login is always public
-    '/api/auth/register',            // register is always public
-    '/api/public/*',                 // everything under /api/public/ is public
-  ],
-  forceProtected: [
-    '/api/admin/*',                  // everything under /api/admin/ is protected
-    'POST /api/users',               // only POST /api/users is protected; GET stays public
-  ],
+app.use(async (ctx, next) => {
+  const session = await readSession(ctx.req.get('authorization'))
+  if (!session) {
+    ctx.res.status = 401
+    ctx.res.body = { error: 'Unauthorized' }
+    return
+  }
+  ctx.state.session = session
+  await next()
 })
+
+await autoRouter({ dir: './controllers', prefix: '/api' })(app)
 ```
 
-### Pattern formats
+### Per-route guard
 
-| Format | Example | Matches |
-|--------|---------|---------|
-| Exact path (with prefix) | `'/api/users'` | All methods on `/api/users` exactly |
-| Exact path (without prefix) | `'/users'` | Same as above when prefix is `/api` |
-| Wildcard | `'/api/admin/*'` | All methods on `/api/admin/foo`, `/api/admin/foo/bar`, etc. — **NOT** `/api/admin` itself |
-| Method + exact path | `'POST /api/users'` | Only POST on `/api/users`; GET is unaffected |
-| Method + wildcard | `'DELETE /api/admin/*'` | Only DELETE under `/api/admin/` |
-
-**Wildcard note:** `/*` intentionally matches sub-paths only, not the base path. Use an additional exact-pattern entry if you need the base path covered too:
+`createHandler(fn, meta, middlewares)` passes `middlewares` straight to
+`app[method](path, ...middlewares, handler)`, so only that route carries a guard:
 
 ```typescript
-forceProtected: [
-  '/api/admin',       // covers /api/admin itself
-  '/api/admin/*',     // covers /api/admin/users, /api/admin/settings, etc.
-]
+import { createHandler } from '@chaeco/auto-router'
+import { requireAdmin } from './middleware/require-admin'
+
+export default createHandler(
+  async (ctx) => {
+    ctx.res.body = await db.products.create(ctx.req.body)
+  },
+  { description: 'Create a product' },
+  [requireAdmin]
+)
 ```
 
-### Priority chain
+### Choosing which routes are guarded
 
-```
-explicit meta.requiresAuth  >  forceProtected / forcePublic  >  defaultRequiresAuth
-```
+Middleware sees a concrete request, not a discovered file. Match on
+`ctx.req.routePath` (set by the host router), on a path prefix, or on the
+directory you mounted — whatever fits your policy. Hosts with a different
+signature (Express, Fastify) attach their own middleware the same way:
+`app[method](path, ...middlewares, handler)`.
 
-1. **Explicit meta wins.** If a route uses `createHandler(fn, { requiresAuth: true })`, no `forcePublic` pattern can override it.
-2. **force rules override global default.** A `forceProtected` pattern promotes a route to protected even when `defaultRequiresAuth: false`.
-3. **Default is the fallback.** When no explicit meta and no force pattern matches, `defaultRequiresAuth` applies.
+### Migrating from router-level classification
 
-### Conflict resolution
-
-When the same route matches **both** `forcePublic` and `forceProtected`:
-
-- `forceProtected` wins (safer default)
-- A warning is logged identifying the conflict
-
-When a `forcePublic` or `forceProtected` pattern matches a route that has **explicit `createHandler` meta**:
-
-- The explicit meta wins
-- A warning is logged: the force pattern "has no effect"
-
-### Warnings for unused patterns
-
-After all routes are loaded, the auto-router checks whether every `forcePublic` and `forceProtected` pattern matched at least one registered route. Unmatched patterns get a warning — this catches typos and stale config entries:
-
-```
-⚠️  forcePublic pattern "/api/nonexistent-route" did not match any registered route
-   (check for typos or outdated config)
-```
+0.4.0 removed every auth option and auth field from the router. The
+[CHANGELOG](./CHANGELOG.md) lists the exact APIs and walks through the migration;
+in short: move the policy into middleware, then read `app.$routes.all` instead of
+the removed public/protected lists. Routes are sorted and registered exactly as
+before; only the classification is gone.
 
 ---
 
@@ -481,7 +425,7 @@ app.extend(
   autoRouter({
     dir: './controllers',
     prefix: '/api',
-    defaultRequiresAuth: false,
+    logging: true,
   })
 )
 ```
@@ -504,7 +448,7 @@ app.extend(
 
 ### Merged configuration (array)
 
-Pass an array of config objects to `autoRouter()` to configure multiple directories in a single call. Each entry can have its own `dir`, `prefix`, `defaultRequiresAuth`, `forcePublic`, `forceProtected`, `strict`, `logging`, and `onLog`.
+Pass an array of config objects to `autoRouter()` to configure multiple directories in a single call. Each entry can have its own `dir`, `prefix`, `strict`, `logging`, `ignore`, and `onLog`.
 
 ```typescript
 app.extend(
@@ -512,12 +456,12 @@ app.extend(
     {
       dir: './controllers/admin',
       prefix: '/api/admin',
-      defaultRequiresAuth: true,
+      strict: true,
     },
     {
       dir: './controllers/public',
       prefix: '/api/public',
-      defaultRequiresAuth: false,
+      ignore: ['^__'],
     },
     {
       dir: './controllers/v2',
@@ -553,14 +497,12 @@ autoRouter({ dir: './controllers', prefix: '' })
 After loading, `app.$routes` contains all registered route metadata:
 
 ```typescript
-app.$routes.all             // RouteInfo[]         — every registered route
-app.$routes.publicRoutes    // { method, path }[]  — public routes
-app.$routes.protectedRoutes // { method, path }[]  — protected routes
+app.$routes.all             // RouteInfo[] — every registered route
 ```
 
-`RouteInfo` contains `method`, `path`, `requiresAuth`, and `meta` (the `RouteMeta` passed to `createHandler`, if any).
+`RouteInfo` contains `method`, `path`, and `meta` (the `RouteMeta` passed to `createHandler`, if any).
 
-Use the registry for startup classification. Bind authorization to the matched route; a raw URL is not a registry key.
+The registry is a record of what was registered. It carries no access decision — bind authorization to the matched route in middleware, not to a registry read.
 
 ---
 
@@ -590,7 +532,7 @@ for (const route of app.$routes.all) {
     summary: route.meta?.description ?? route.path,
     responses: { default: { description: 'Default response' } },
   }
-  if (route.requiresAuth === true) operation.security = [{ bearerAuth: [] }]
+  // Add `security` from your own metadata when the API needs it.
   if (route.meta?.tags) operation.tags = route.meta.tags
 
   spec.paths[path][route.method.toLowerCase()] = operation
@@ -611,7 +553,6 @@ for (const route of app.$routes.all) {
     request: {
       method: route.method.toUpperCase(),
       url: { raw: `{{baseUrl}}${route.path}`, path: route.path.split('/').filter(Boolean) },
-      auth: route.requiresAuth ? { type: 'bearer', bearer: [{ key: 'token', value: '{{token}}', type: 'string' }] } : undefined,
     },
   })
 }
@@ -648,7 +589,7 @@ export default createHandler<MyContext>(
   async (ctx) => {
     ctx.body = { success: true }   // ctx is typed as MyContext
   },
-  { requiresAuth: true }
+  { description: 'Hoa context handler' }
 )
 ```
 
@@ -661,7 +602,7 @@ export default createHandler<Request, Response>(
   async (req, res) => {
     res.json({ success: true })    // req: Request, res: Response
   },
-  { requiresAuth: true }
+  { description: 'Express handler' }
 )
 ```
 
@@ -671,7 +612,7 @@ export default createHandler<Request, Response>(
 export default createHandler(
   async (ctx) => { ... },
   {
-    requiresAuth: true,
+    description: 'Get user profile',
     description: 'Get user profile',
     rateLimit: 100,            // custom field
     roles: ['admin', 'user'],  // custom field
@@ -794,11 +735,8 @@ The auto-router validates every file during scanning and **skips** invalid files
 
 - Use **nested directories** for resource hierarchies — `users/[userId]/posts/get.ts` instead of `get-users-[userId]-posts.ts`
 - Use **`[dirName]` dynamic directories** for parent resource params — keeps file names short
-- Use **`createHandler()`** when a route's auth differs from the global default
-- Use **`forceProtected`** for admin/sensitive areas — one pattern covers all routes
-- Use **`forcePublic`** for auth/login/docs areas — explicit and auditable
-- Choose **blacklist mode** (`defaultRequiresAuth: false`) for public-facing APIs
-- Choose **whitelist mode** (`defaultRequiresAuth: true`) for internal/admin APIs
+- Use **`createHandler()`** when a route needs metadata or its own middleware
+- Keep **access rules in middleware** — global `app.use()` for a default, `createHandler`'s third argument for a single route
 - Keep **handler logic thin** — delegate to service layers
 - Use **`strict: true`** (the default) — enforces consistent export style
 
@@ -807,7 +745,7 @@ The auto-router validates every file during scanning and **skips** invalid files
 - **Don't** flatten deep resource trees into long file names — 3+ hyphens → use directories
 - **Don't** put complex logic in route files — they're entry points, not business logic
 - **Don't** mix export styles in the same directory — pick one and use `strict: true`
-- **Don't** forget to update `forcePublic`/`forceProtected` patterns when restructuring controllers
+- **Don't** forget to update your middleware's path rules when restructuring controllers
 - **Don't** create controller files outside the configured `dir` — they won't be scanned
 
 ---
@@ -835,13 +773,12 @@ app.extend(
       { method: 'get',  path: '/api/:id',    handler: getUserById },
       { method: 'post', path: '/api/login',  handler: postLogin },
     ],
-    defaultRequiresAuth: false,
-    forcePublic: ['/api/login'],
+    logging: false,
   })
 )
 ```
 
-`staticAutoRouter` supports the same auth options as `autoRouter`: `defaultRequiresAuth`, `forcePublic`, `forceProtected`, `logging`, and `onLog`. Route validation (duplicate detection, auth resolution, registry population) works identically.
+`staticAutoRouter` supports the same options as `autoRouter` minus scanning: `logging` and `onLog`. Route validation (duplicate detection, registry population) works identically.
 
 ### Cloudflare Workers
 
@@ -1000,7 +937,7 @@ npx auto-router-build-manifest ./controllers ./routes.js --prefix /api --ext js
 
 #### Auth in Workers
 
-**`createWorkerRouter` does NOT integrate auth resolution** (`defaultRequiresAuth`, `forcePublic`, `forceProtected`). Workers auth is application-level — handlers receive `env` directly with secrets/KV/D1, so you implement auth logic inside handlers or via a wrapper:
+`createWorkerRouter` has no auth model at all: no global default, no pattern override. Like the Node entry, it only routes — handlers receive `env` with secrets/KV/D1, so access control belongs in application code (inside the handler or a wrapping middleware):
 
 ```typescript
 // Wrapper pattern for auth
@@ -1156,9 +1093,6 @@ Factory function. Returns an async plugin function `(app) => Promise<void>` for 
 |--------|------|---------|-------------|
 | `dir` | `string` | `'./controllers'` | Path to controller directory |
 | `prefix` | `string \| string[]` | `'/api'` | Route prefix; `''` for no prefix |
-| `defaultRequiresAuth` | `boolean` | `false` | Global auth default |
-| `forcePublic` | `string[]` | — | Patterns for always-public routes |
-| `forceProtected` | `string[]` | — | Patterns for always-protected routes |
 | `strict` | `boolean` | `true` | Strict export validation |
 | `logging` | `boolean` | `true` | Console log output |
 | `onLog` | `(level, message) => void` | — | Custom log sink |
@@ -1174,9 +1108,6 @@ For runtimes without filesystem access. Accepts statically imported routes inste
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `routes` | `StaticRoute[]` | **required** | Array of `{ method, path, handler }` |
-| `defaultRequiresAuth` | `boolean` | `false` | Global auth default |
-| `forcePublic` | `string[]` | — | Patterns for always-public routes |
-| `forceProtected` | `string[]` | — | Patterns for always-protected routes |
 | `logging` | `boolean` | `true` | Console log output |
 | `onLog` | `(level, message) => void` | — | Custom log sink |
 
@@ -1243,7 +1174,7 @@ See [Cloudflare Workers](#cloudflare-workers) section for complete usage.
 ```typescript
 createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
   handler: RouteHandler<TCtx, TRes>,
-  meta?: TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>,
+  meta?: TMeta & Pick<RouteMeta, 'description'>,
   middlewares?: RouteMiddleware<TCtx>[]
 ): RouteConfig<TCtx, TRes, TMeta>
 ```
@@ -1254,7 +1185,6 @@ Wraps a handler function with metadata. An empty `{}` meta is normalized to `und
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `requiresAuth` | `boolean` | Compatibility classification flag, not enforcement |
 | `description` | `string` | Human-readable route description |
 | `[key: string]` | `unknown` | Any custom metadata |
 

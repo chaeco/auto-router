@@ -33,74 +33,8 @@ describe('staticAutoRouter', () => {
     await expect(router(null)).rejects.toThrow('Static auto-router plugin requires an application instance')
   })
 
-  it('should handle defaultRequiresAuth: true', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/users', handler }],
-      defaultRequiresAuth: true,
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(0)
-  })
-
-  it('should handle defaultRequiresAuth: false', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/users', handler }],
-      defaultRequiresAuth: false,
-    })(mockApp)
-
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(0)
-  })
-
-  it('should enforce forceProtected override', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/profile', handler }],
-      defaultRequiresAuth: false,
-      forceProtected: ['/api/profile'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(0)
-  })
-
-  it('should enforce forcePublic override', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/docs', handler }],
-      defaultRequiresAuth: true,
-      forcePublic: ['/api/docs'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(1)
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(0)
-  })
-
-  it('should warn when route matches both forcePublic and forceProtected (forceProtected wins)', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/auth', handler }],
-      forcePublic: ['/api/auth'],
-      forceProtected: ['/api/auth'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('matched both forcePublic'))
-
-    warnSpy.mockRestore()
-  })
-
   it('should detect duplicate routes', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
+    const mockApp: any = { get: jest.fn() }
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     const router = staticAutoRouter({
@@ -118,7 +52,7 @@ describe('staticAutoRouter', () => {
   })
 
   it('should reject file-name [param] syntax in static route paths', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
+    const mockApp: any = { get: jest.fn() }
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     const router = staticAutoRouter({
@@ -138,7 +72,7 @@ describe('staticAutoRouter', () => {
   })
 
   it('should register :param paths with case preserved', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
+    const mockApp: any = { get: jest.fn() }
 
     const router = staticAutoRouter({
       routes: [
@@ -152,7 +86,7 @@ describe('staticAutoRouter', () => {
   })
 
   it('should treat case-variant :param paths as duplicates', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
+    const mockApp: any = { get: jest.fn() }
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     const router = staticAutoRouter({
@@ -190,7 +124,7 @@ describe('staticAutoRouter', () => {
   })
 
   it('should skip null/undefined handler', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
+    const mockApp: any = { get: jest.fn() }
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     await staticAutoRouter({
@@ -206,7 +140,7 @@ describe('staticAutoRouter', () => {
   })
 
   it('should reject invalid handler type', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
+    const mockApp: any = { get: jest.fn() }
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
 
     await staticAutoRouter({
@@ -225,12 +159,13 @@ describe('staticAutoRouter', () => {
 
     await staticAutoRouter({
       routes: [
-        { method: 'get', path: '/api/secure', handler: createHandler(handler, { requiresAuth: true }) },
+        { method: 'get', path: '/api/secure', handler: createHandler(handler, { description: 'secure' }) },
       ],
     })(mockApp)
 
     expect(mockApp.get).toHaveBeenCalledWith('/api/secure', handler)
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
+    expect(mockApp.$routes!.all).toHaveLength(1)
+    expect(mockApp.$routes!.all[0].meta).toEqual({ description: 'secure' })
   })
 
   it('should register createHandler middlewares before the handler', async () => {
@@ -289,13 +224,14 @@ describe('staticAutoRouter', () => {
         {
           method: 'get',
           path: '/api/test',
-          handler: { handler, meta: { requiresAuth: false } },
+          handler: { handler, meta: { description: 'plain object' } },
         },
       ],
     })(mockApp)
 
     expect(mockApp.get).toHaveBeenCalledWith('/api/test', handler)
-    expect(mockApp.$routes!.publicRoutes).toHaveLength(1)
+    expect(mockApp.$routes!.all).toHaveLength(1)
+    expect(mockApp.$routes!.all[0].meta).toEqual({ description: 'plain object' })
   })
 
   it('should call onLog callback', async () => {
@@ -326,96 +262,22 @@ describe('staticAutoRouter', () => {
     logSpy.mockRestore()
   })
 
-  it('should warn when forcePublic pattern never matches any route', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/users', handler }],
-      forcePublic: ['/api/nonexistent'],
-    })(mockApp)
-
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('forcePublic pattern "/api/nonexistent" did not match'))
-
-    warnSpy.mockRestore()
-  })
-
-  it('should warn when forceProtected pattern never matches any route', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/users', handler }],
-      forceProtected: ['/api/nonexistent'],
-    })(mockApp)
-
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('forceProtected pattern "/api/nonexistent" did not match'))
-
-    warnSpy.mockRestore()
-  })
-
-  it('should warn when createHandler explicit meta overrides forceProtected', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  it('exposes one flat registry and passes metadata through untouched', async () => {
+    const mockApp: any = { get: jest.fn() }
 
     await staticAutoRouter({
       routes: [
-        { method: 'get', path: '/api/open', handler: createHandler(handler, { requiresAuth: false }) },
+        { method: 'get', path: '/api/users', handler: createHandler(handler, { description: 'list users' }) },
+        { method: 'get', path: '/api/plain', handler },
       ],
-      forceProtected: ['/api/open'],
     })(mockApp)
 
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('has no effect'))
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('forceProtected'))
-
-    warnSpy.mockRestore()
-  })
-
-  it('should warn when createHandler explicit meta overrides forcePublic', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: { publicRoutes: [], protectedRoutes: [], all: [] } }
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
-
-    await staticAutoRouter({
-      routes: [
-        { method: 'get', path: '/api/secure', handler: createHandler(handler, { requiresAuth: true }) },
+    expect(mockApp.$routes).toEqual({
+      all: [
+        { method: 'GET', path: '/api/plain' },
+        { method: 'GET', path: '/api/users', meta: { description: 'list users' } },
       ],
-      forcePublic: ['/api/secure'],
-    })(mockApp)
-
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('has no effect'))
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('forcePublic'))
-
-    warnSpy.mockRestore()
-  })
-
-  it('should match wildcard forceProtected pattern', async () => {
-    const mockApp: any = { get: jest.fn(), $routes: undefined }
-
-    await staticAutoRouter({
-      routes: [{ method: 'get', path: '/api/admin/users', handler }],
-      defaultRequiresAuth: false,
-      forceProtected: ['/api/admin/*'],
-    })(mockApp)
-
-    expect(mockApp.$routes!.protectedRoutes).toHaveLength(1)
-  })
-
-  it('should match method-prefix forceProtected pattern', async () => {
-    const mockApp: any = { get: jest.fn(), post: jest.fn(), $routes: undefined }
-
-    await staticAutoRouter({
-      routes: [
-        { method: 'get', path: '/api/users', handler },
-        { method: 'post', path: '/api/users', handler },
-      ],
-      defaultRequiresAuth: false,
-      forceProtected: ['POST /api/users'],
-    })(mockApp)
-
-    const pub = mockApp.$routes!.publicRoutes
-    const prot = mockApp.$routes!.protectedRoutes
-    expect(pub.some((r: any) => r.method === 'GET')).toBe(true)
-    expect(prot.some((r: any) => r.method === 'POST')).toBe(true)
+    })
   })
 
   it('should handle delete method route registration', async () => {

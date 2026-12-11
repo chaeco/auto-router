@@ -29,14 +29,11 @@ export type RouteMiddleware<TCtx = any> = (ctx: TCtx, next: () => Promise<any> |
 
 /**
  * Route metadata interface
- * Used to define additional properties of routes, such as permission authentication requirements
+ * Free-form metadata attached to a route via createHandler and carried through
+ * to the routes registry. The router never interprets it — authentication and
+ * authorization are the application's own middleware concern.
  */
 export interface RouteMeta {
-  /**
-   * Legacy route classification flag; does not enforce authentication.
-   */
-  requiresAuth?: boolean
-
   /** Route description */
   description?: string
 
@@ -45,21 +42,19 @@ export interface RouteMeta {
 }
 
 // Keep the compatibility fields identical on declaration and registry reads.
-type DeclaredMeta<TMeta extends object> = TMeta & Pick<RouteMeta, 'requiresAuth' | 'description'>
+type DeclaredMeta<TMeta extends object> = TMeta & Pick<RouteMeta, 'description'>
 
 /** Route information interface */
 export interface RouteInfo<TMeta extends object = RouteMeta> {
   method: string
   path: string
-  requiresAuth?: boolean
   /** Route metadata provided via createHandler (summary, tags, description, etc.) */
   meta?: DeclaredMeta<TMeta>
 }
 
 /** Application routes registry interface */
 export interface AppRoutesRegistry<TMeta extends object = RouteMeta> {
-  publicRoutes: Array<{ method: string; path: string }>
-  protectedRoutes: Array<{ method: string; path: string }>
+  /** Every registered route, in registration order. */
   all: RouteInfo<TMeta>[]
 }
 
@@ -89,10 +84,10 @@ export interface RouteConfig<TCtx = any, TRes = void, TMeta extends object = Rou
  *    export default async (ctx) => { ctx.body = { success: true } }
  *
  * 2. createHandler wrapper (for routes that need metadata):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true })
+ *    export default createHandler(async (ctx) => { ... }, { description: 'List users' })
  *
- * 3. createHandler with route-level middlewares (e.g. @hoajs/zod):
- *    export default createHandler(async (ctx) => { ... }, { requiresAuth: true }, [zodValidator(...)])
+ * 3. createHandler with route-level middlewares (e.g. an auth guard or @hoajs/zod):
+ *    export default createHandler(async (ctx) => { ... }, { description: 'Admin' }, [authGuard])
  */
 export function createHandler<TCtx = any, TRes = void, TMeta extends object = RouteMeta>(
   handler: RouteHandler<TCtx, TRes>,

@@ -85,47 +85,22 @@ A hyphen `-` is only converted to `/` when it is adjacent to a dynamic parameter
 - Invalid regexes or `type` values throw at plugin creation (fail-fast)
 - The `auto-router-build-manifest` CLI supports the same via a repeatable `--ignore <regex>` flag (applies to both; typed/RegExp entries aren't round-tripped in the regenerate command)
 
-## Auth resolution flow
+## Auth is the application's job
+
+The router has no auth model: no global default, no bulk pattern override, no pattern matching, and no auth flag on a registered route. A route is registered and that is the whole contract.
 
 ```
 For each route:
-  1. Extract routeMeta from createHandler (if used), otherwise undefined
+  1. Extract meta from createHandler (if used), otherwise undefined
   2. Extract middlewares from createHandler (if used) — registered before the handler
-  3. Check forcePublic patterns  → matchedPublicPattern
-  4. Check forceProtected patterns → matchedProtectedPattern
-  5. Resolve:
-     a. routeMeta.requiresAuth defined? → use it (explicit wins)
-     b. matchedProtectedPattern? → requiresAuth: true
-     c. matchedPublicPattern?  → requiresAuth: false
-     d. Otherwise → defaultRequiresAuth
+  3. Register app[method](path, ...middlewares, handler) and record { method, path, meta? }
 ```
 
-### Pattern matching (`matchesFilter`)
+Enforcement lives in application middleware: install a guard with `app.use()` before registering routes (Node runs middleware in registration order), or attach one route's guard through `createHandler`'s third argument. `meta` is inert data — nothing in the router reads it.
 
-```
-Pattern: "GET /api/users"
-  → method: "GET", pathPattern: "/api/users"
+### Post-load report
 
-Pattern: "/api/users"
-  → method: undefined (all methods), pathPattern: "/api/users"
-
-Pattern: "/api/admin/*"
-  → method: undefined, pathPattern: "/api/admin/*", isWildcard: true
-  → matches /api/admin/foo, /api/admin/foo/bar
-  → does NOT match /api/admin itself
-
-Pattern: "/users"  (without prefix)
-  → tries candidatePaths: ["/api/users", "/users"]
-  → both are checked against the pattern
-```
-
-### Post-load warnings
-
-After all routes are loaded, the auto-router checks:
-
-1. **Conflict warnings** — routes matching both `forcePublic` and `forceProtected`
-2. **Override warnings** — force patterns overridden by explicit `createHandler` meta
-3. **Unused pattern warnings** — `forcePublic`/`forceProtected` patterns that matched zero routes
+After all routes are loaded the router logs the total count (and warns when nothing matched). Diagnostics that remain are about registration itself: duplicate routes, framework rejections, unreadable files, and invalid exports.
 
 ## Error handling during scan
 
@@ -158,9 +133,9 @@ Prefix normalization: trailing slash removed unless bare `"/"`.
 1. Initialize per-app registry and duplicate keys.
 2. Discover candidates across this call's configurations; skip ignored entries before validation.
 3. Sort by segment specificity, import independent shapes concurrently.
-4. For each candidate in order: validate export, resolve auth classification, register
+4. For each candidate in order: validate export, register
    app[method](path, ...middlewares, handler). Commit registry and key only on success.
-5. Report duplicate skips, host rejections, unused patterns and summary.
+5. Report duplicate skips, host rejections and summary.
    A later install never re-sorts routes already on the host.
 ```
 
@@ -174,8 +149,7 @@ Prefix normalization: trailing slash removed unless bare `"/"`.
 interface RouteInfo {
   method: string          // uppercase, e.g. 'GET'
   path: string            // '/api/users/:id'
-  requiresAuth?: boolean
-  meta?: RouteMeta        // authored fields only; missing does not determine auth
+  meta?: RouteMeta        // authored fields only — the router never interprets them
 }
 ```
 
@@ -190,7 +164,7 @@ for (const route of app.$routes.all) {
   spec.paths[path][route.method.toLowerCase()] = {
     summary: route.meta?.description ?? route.path,
     responses: { default: { description: 'OK' } },
-    ...(route.requiresAuth ? { security: [{ bearerAuth: [] }] } : {}),
+    // Add `security` from your own metadata when the API needs it.
   }
 }
 ```
@@ -234,13 +208,13 @@ type IgnorePattern = string | RegExp | IgnorePatternEntry        // for the `ign
 
 type RouteHandler<TCtx, TRes>  // conditional: single-ctx vs dual-param
 type RouteMiddleware<TCtx>  // (ctx, next) => Promise<any> | any — Koa/Hoa-style
-type RouteMeta { requiresAuth?, description?, [key: string]: unknown }
+type RouteMeta { description?, [key: string]: unknown }
 type RouteConfig<TCtx, TRes, TMeta> { handler, meta?, middlewares? }
-type RouteInfo<TMeta> { method, path, requiresAuth?, meta? }
-type AppRoutesRegistry<TMeta> { publicRoutes, protectedRoutes, all }
+type RouteInfo<TMeta> { method, path, meta? }
+type AppRoutesRegistry<TMeta> { all }
 
 type StaticRoute { method, path, handler }
-type StaticAutoRouterOptions { routes, ...auth options }
+type StaticAutoRouterOptions { routes, logging?, onLog? }
 
 // From '@chaeco/auto-router/worker-manifest'
 createWorkerRouter(options): { fetch }

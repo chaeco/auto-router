@@ -183,7 +183,7 @@ describe('createWorkerRouter', () => {
       async (ctx: WorkerRouteContext) => {
         return { unwrapped: true }
       },
-      { requiresAuth: true }
+      { description: 'protected' }
     )
     const routes: WorkerManifestRoute[] = [{ pattern: '/api/protected', method: 'GET', handler }]
     const router = createWorkerRouter({ routes })
@@ -249,7 +249,7 @@ describe('createWorkerRouter', () => {
         order.push('handler')
         return { ok: true }
       },
-      { requiresAuth: true },
+      { description: 'guarded' },
       [
         async (ctx: WorkerRouteContext, next: () => Promise<unknown>) => {
           order.push('config-mw')

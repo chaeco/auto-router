@@ -414,6 +414,8 @@ in short: move the policy into middleware, then read `app.$routes.all` instead o
 the removed public/protected lists. Routes are sorted and registered exactly as
 before; only the classification is gone.
 
+Since 0.4.1 a config that still passes a removed auth option **throws at startup** rather than being silently ignored — a dropped guard must never look like a working one. Metadata that still sets `requiresAuth` only warns once, and the value stays as inert data.
+
 ---
 
 ## Configuration

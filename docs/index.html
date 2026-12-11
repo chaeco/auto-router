@@ -841,6 +841,22 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
   <span class="function">console</span>.<span class="function">log</span>(method, path, meta)
 }</pre>
         </div>
+
+      <!-- Removed auth options -->
+      <div class="section-card p-6" style="border-color: rgba(245, 158, 11, 0.35);">
+        <h3 class="text-lg font-semibold mb-4">
+          <span class="lang-en">Upgrading from ≤0.3.x</span>
+          <span class="lang-zh">从 ≤0.3.x 升级</span>
+        </h3>
+        <p class="text-sm mb-4" style="color: var(--text-tertiary);">
+          <span class="lang-en">A config that still passes <code>defaultRequiresAuth</code>, <code>forcePublic</code> or <code>forceProtected</code> now throws at startup instead of being silently ignored — a dropped guard must never look like a working one. Metadata that still sets <code>requiresAuth</code> logs one warning and keeps the value as inert data.</span>
+          <span class="lang-zh">配置里如果还传 <code>defaultRequiresAuth</code>、<code>forcePublic</code> 或 <code>forceProtected</code>，现在会在启动时直接报错，而不是被静默忽略——丢掉守卫不该看起来像还在生效。元数据里仍写 <code>requiresAuth</code> 的，只输出一次警告，值作为普通数据保留。</span>
+        </p>
+        <div class="code-block">
+          <pre class="code-content"><span class="tok-comment">// autoRouter() options: "forceProtected" was removed in 0.4.0.</span>
+<span class="tok-comment">// Install your own middleware instead.</span></pre>
+        </div>
+      </div>
       </div>
     </div>
   </section>

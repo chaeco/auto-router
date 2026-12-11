@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'website/**'
+      # docs/index.html is copied into the site at deploy time, so a docs edit
+      # must redeploy the site too.
+      - 'docs/**'
+      - 'scripts/inject-version.js'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

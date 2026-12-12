@@ -37,6 +37,7 @@
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rollup -c rollup.config.mjs && node scripts/restore-shebang.mjs",
     "build:docs": "node scripts/inject-version.js",
     "docs:llms": "node scripts/build-llms.mjs",
+    "docs:llms:check": "node scripts/build-llms.mjs --check",
     "docs:readme": "node scripts/check-readme.mjs",
     "dev": "rollup -c rollup.config.mjs -w",
     "prepack": "npm run build && npm run build:docs",

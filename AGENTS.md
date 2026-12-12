@@ -37,6 +37,7 @@
 | `npm run build:docs` | Rewrites the version badge in `docs/index.html` from `package.json`. `-- --check` fails when the badge is stale (used by CI). |
 | `npm run docs:llms` | Regenerates `llms-full.txt` from `llms.txt` + `README.md` + `docs/benchmarks.md` in that fixed order. Deterministic; run it after editing any of those three. |
 | `npm run docs:readme` | Validate `README.md` and the Chinese edition against the shared five-package README template: section order, fixed table headers, API heading shape, EN/ZH parity. |
+| `npm run docs:llms:check` | Exit 1 when `llms-full.txt` is stale (CI gate; compares on normalised line endings). |
 | `npm run dev` | Rollup watch build. |
 | `npm test` | Jest with `--experimental-vm-modules` (required for ESM). |
 | `npm run test:coverage` | Same suite with coverage output. |

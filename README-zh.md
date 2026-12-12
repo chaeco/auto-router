@@ -108,6 +108,9 @@ export default async (ctx) => {
 
 **返回** `(app: AppLike) => Promise<void>` —— 插件函数。Promise 在该批次所有路由导入、排序并注册完成后 resolve。
 
+两种挂载方式等价：直接把 host 传进去（`await autoRouter(options)(app)`），或把返回的插件交给负责挂载的框架（`app.extend(autoRouter(options))`，Hoa 的写法）。`extend` 内部也只是用 app 调用这个插件，走的是同一条路径。
+
+
 **抛出** —— 调用工厂时：非法的 `ignore` 条目（`src/ignore.ts:52`、`:61`、`:64`、`:70`）、已删除的认证选项（`src/removed-auth.ts:32`）；调用插件时：缺少 `app`（`src/auto-router.ts:87`）。目录不存在或不可读**不会**抛出：只记录 `❌ Failed to scan directory: <绝对路径>`，插件照常 resolve（`src/load-routes.ts:64`）。
 
 ```ts

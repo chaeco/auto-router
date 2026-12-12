@@ -68,6 +68,7 @@ Hard boundaries. Details and sources are in [README.md](./README.md#behavior).
 - A directory segment is either static text or exactly one whole `[param]`. Partial brackets (`users[id]/`) and multiple tokens (`[a][b]/`) are rejected.
 - There is no optional-segment syntax and no wildcard syntax. `:param?` cannot be expressed in a file name; a literal `*` is passed to the host unchanged and is matched literally by the Worker router.
 - Sorted priority: literal before parameter at the first differing position; shorter path first; then method name alphabetically; remaining ties keep scan order (depth-first, entries sorted by name).
+- Mounting is the same either way: `await autoRouter(options)(app)` or `app.extend(autoRouter(options))` — the returned value is a plugin, and `extend` only calls it with the app.
 - Duplicates: identity is method plus path shape with every parameter collapsed (`GET /api/:`). The first successful registration wins; later candidates are reported and skipped, including across separate installs on one app.
 - `ignore` patterns match the entry basename before any name validation, and apply to files, directories or both.
 - `strict` defaults to `true`: only a plain function or a `createHandler` result is accepted. Non-strict accepts a plain `{ handler }` object with a warning.

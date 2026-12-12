@@ -108,6 +108,9 @@ Public surface of the package. `dist/index.d.ts` declares exactly `autoRouter`, 
 
 **Returns** `(app: AppLike) => Promise<void>` — a plugin. The promise settles after every route of the batch has been imported, sorted and registered on `app`.
 
+Mount it either way: call it with the host (`await autoRouter(options)(app)`) or hand the returned plugin to a host that owns mounting (`app.extend(autoRouter(options))`, the Hoa form). Both reach the same code path, since `extend` only calls the plugin with the app.
+
+
 **Throws** — at factory call time for an invalid `ignore` entry (`src/ignore.ts:52`, `:61`, `:64`, `:70`) and for a removed auth option (`src/removed-auth.ts:32`); at plugin call time when `app` is missing (`src/auto-router.ts:87`). A missing or unreadable directory does **not** throw: it is logged as `❌ Failed to scan directory: <absolute path>` and the plugin resolves (`src/load-routes.ts:64`).
 
 ```ts

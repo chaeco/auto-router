@@ -1,295 +1,147 @@
-/* ==========================================================================
-   Chaeco — unified project website interactions & animation
-   Zero-dependency, plain JS. Respects prefers-reduced-motion.
-   ========================================================================== */
+// The landing page and the reference share controls, including during a Pages subpath deployment.
+const root = document.documentElement
+const themeButton = document.querySelector('#theme')
+const localeButton = document.querySelector('#locale')
+const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+const labels = {
+  en: { copy: 'Copy', copied: 'Copied', select: 'Select and copy', theme: 'Dark theme', tabs: 'Handler examples', docs: 'Documentation', summary: 'Register Node routes from controller names or generate a manifest for Fetch Workers.' },
+  zh: { copy: '复制', copied: '已复制', select: '请手动复制', theme: '深色主题', tabs: '处理函数示例', docs: '使用指南', summary: '通过控制器文件名注册 Node 路由，或构建 Fetch Worker 使用的清单。' },
+}
 
-(() => {
-  'use strict';
+function saved(key) {
+  // Storage is optional: private browser modes must still allow switching.
+  try { return localStorage.getItem(key) } catch { return null }
+}
 
-  /* ------------------------------------------------------------------ *
-   * 语言：与 docs.html 共用 localStorage 'lang'，默认跟随浏览器
-   * ------------------------------------------------------------------ */
+function save(key, value) {
+  try { localStorage.setItem(key, value) } catch { /* keep this page interactive */ }
+}
 
-  const TITLES = {
-    zh: 'Auto Router — 文件即路由 · Node.js',
-    en: 'Auto Router — file-based routing for Node.js',
-  };
-  const DESCRIPTIONS = {
-    zh: 'Auto Router：基于文件结构的 Node.js 自动路由插件。零配置、类型安全、内置权限元数据，支持 Cloudflare Workers。',
-    en: 'Auto Router: file-based routing for Node.js. Zero config, type safe, built-in auth metadata, Cloudflare Workers support.',
-  };
+let theme = saved('theme')
+function paintTheme() {
+  const dark = theme === 'dark' || (theme !== 'light' && systemTheme.matches)
+  root.dataset.theme = dark ? 'dark' : 'light'
+  themeButton.setAttribute('aria-pressed', String(dark))
+}
+paintTheme()
+systemTheme.addEventListener('change', paintTheme)
+themeButton.addEventListener('click', () => {
+  theme = root.dataset.theme === 'dark' ? 'light' : 'dark'
+  save('theme', theme)
+  paintTheme()
+})
 
-  function applyLang(lang) {
-    const next = lang === 'en' ? 'en' : 'zh';
-    document.body.setAttribute('data-lang', next);
-    document.documentElement.setAttribute('lang', next === 'zh' ? 'zh-CN' : 'en');
-    try { localStorage.setItem('lang', next); } catch { /* storage may be blocked */ }
-    document.title = TITLES[next];
-    const meta = document.querySelector('meta[name="description"]');
-    if (meta) meta.setAttribute('content', DESCRIPTIONS[next]);
-    // ARIA labels cannot be duplicated per language, so update them in place.
-    document.querySelectorAll('[data-aria-zh][data-aria-en]').forEach(el => {
-      el.setAttribute('aria-label', el.getAttribute(next === 'zh' ? 'data-aria-zh' : 'data-aria-en'));
-    });
+const queryLang = new URLSearchParams(location.search).get('lang')
+let lang = [queryLang, saved('lang')].find(value => value === 'en' || value === 'zh')
+  || (navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en')
+
+function paintLanguage() {
+  const text = labels[lang]
+  document.body.dataset.lang = lang
+  root.lang = lang === 'zh' ? 'zh-CN' : 'en'
+  document.title = 'Auto Router' + (document.body.classList.contains('reference') ? ' · ' + text.docs : '') + ' | Chaeco'
+  document.querySelector('meta[name="description"]').content = text.summary
+  themeButton.setAttribute('aria-label', text.theme)
+  document.querySelector('.demo__tabs')?.setAttribute('aria-label', text.tabs)
+  document.querySelectorAll('.copy').forEach(button => { button.textContent = text.copy })
+}
+localeButton.addEventListener('click', () => {
+  lang = lang === 'en' ? 'zh' : 'en'
+  save('lang', lang)
+  paintLanguage()
+})
+if (queryLang === 'en' || queryLang === 'zh') save('lang', lang)
+
+const menu = document.querySelector('#menu')
+const sections = document.querySelector('#sections')
+function expandMenu(open) {
+  menu.setAttribute('aria-expanded', String(open))
+}
+menu.addEventListener('click', () => expandMenu(menu.getAttribute('aria-expanded') !== 'true'))
+sections.addEventListener('click', event => {
+  if (event.target.closest('a')) expandMenu(false)
+})
+document.querySelector('.nav').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+    expandMenu(false)
+    menu.focus()
   }
+})
 
-  window.toggleLang = () => applyLang(document.body.getAttribute('data-lang') === 'en' ? 'zh' : 'en');
+// Explicit selection keeps the result stable for reading and does not start an animation loop.
+const files = document.querySelectorAll('[data-route]')
+files.forEach(file => {
+  file.addEventListener('click', () => {
+    files.forEach(item => item.setAttribute('aria-pressed', String(file === item)))
+    document.querySelector('#pattern').textContent = file.dataset.route
+    document.querySelector('#request').textContent = file.dataset.request
+  })
+})
 
-  // A language chosen on docs.html carries back here, and vice versa.
-  let savedLang = null;
-  try { savedLang = localStorage.getItem('lang'); } catch { /* storage may be blocked */ }
-  // ?lang=zh|en lets a shared link open in a chosen language.
-  const urlLang = new URLSearchParams(location.search).get('lang');
-  applyLang(urlLang === 'zh' || urlLang === 'en' ? urlLang : (savedLang || (navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en')));
-
-  const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  /* ------------------------------------------------------------------ *
-   * 活终端：循环演示（steps 定义在 HTML 的 <script type="application/json"> 中）
-   * ------------------------------------------------------------------ */
-
-  const stepsJson = document.getElementById('terminalSteps');
-  const terminalSteps = stepsJson ? JSON.parse(stepsJson.textContent) : [];
-
-  const codeEl = document.getElementById('terminalCode');
-  const sqlEl  = document.getElementById('termSql');
-  const paramsEl = document.getElementById('termParams');
-  const resultEl = document.getElementById('termResult');
-  const caretEl  = document.getElementById('terminalCaret');
-
-  let stepIdx = 0;
-  let rafId = 0;
-
-  function highlightInline(code) {
-    // 轻量内联高亮：字符串 / 数字 / 注释
-    const escaped = code
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return escaped
-      .replace(/(\/\/.*$)/gm, '<span class="tok-comment">$1</span>')
-      .replace(/'((?:[^'\\]|\\.)*)'/g, '<span class="tok-str">\'$1\'</span>')
-      .replace(/\b(\d+)\b/g, '<span class="tok-num">$1</span>');
+const tabs = [...document.querySelectorAll('.demo__tab')]
+function selectTab(active) {
+  for (const tab of tabs) {
+    const selected = tab === active
+    const panel = document.getElementById(tab.getAttribute('aria-controls'))
+    tab.tabIndex = selected ? 0 : -1
+    tab.setAttribute('aria-selected', String(selected))
+    panel.hidden = !selected
+    panel.setAttribute('aria-labelledby', tab.id)
   }
+}
+tabs.forEach((tab, index) => {
+  tab.id = 'example-' + tab.dataset.tab
+  tab.addEventListener('click', () => selectTab(tab))
+  tab.addEventListener('keydown', event => {
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    tabs[next].focus()
+    selectTab(tabs[next])
+  })
+})
+if (tabs.length) selectTab(tabs[0])
 
-  function setOutput(step) {
-    sqlEl.textContent = step.sql;
-    paramsEl.textContent = step.params;
-    resultEl.textContent = step.result;
-    codeEl.innerHTML = highlightInline(step.code);
-  }
-
-  // 打字机：逐步填充代码，同时输出区保持上一步结果；完成后逐步揭示输出。
-  function playStep(step, done) {
-    codeEl.textContent = '';
-    sqlEl.textContent = '';
-    paramsEl.textContent = '';
-    resultEl.textContent = '';
-    caretEl.style.opacity = '1';
-
-    const chars = step.code.split('');
-    let i = 0;
-    const typeTick = () => {
-      if (REDUCED) {
-        codeEl.textContent = step.code;
-        revealOutput(step, done);
-        return;
-      }
-      if (i <= chars.length) {
-        codeEl.textContent = chars.slice(0, i).join('');
-        i += 2;
-        rafId = requestAnimationFrame(typeTick);
-      } else {
-        revealOutput(step, done);
-      }
-    };
-    typeTick();
-  }
-
-  function revealOutput(step, done) {
-    if (REDUCED) {
-      setOutput(step);
-      done();
-      return;
+document.querySelectorAll('.command, .code-block, .demo__panel').forEach(box => {
+  const code = box.querySelector('pre, code')
+  if (!code) return
+  const button = document.createElement('button')
+  button.className = 'copy'
+  button.type = 'button'
+  button.setAttribute('aria-live', 'polite')
+  let reset
+  button.addEventListener('click', async () => {
+    clearTimeout(reset)
+    try {
+      await navigator.clipboard.writeText(code.textContent)
+      button.textContent = labels[lang].copied
+    } catch {
+      // Some embedded browsers restrict the Clipboard API. Leave a real selection instead.
+      const range = document.createRange()
+      range.selectNodeContents(code)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      button.textContent = labels[lang].select
     }
-    // 逐段淡入：SQL → 参数 → 结果
-    sqlEl.textContent = step.sql;
-    paramsEl.textContent = step.params;
-    resultEl.textContent = step.result;
-    codeEl.innerHTML = highlightInline(step.code);
-
-    const rows = sqlEl.parentElement.querySelectorAll('.terminal__row');
-    rows.forEach((el, idx) => {
-      el.style.transition = `opacity 0.35s ${0.15 + idx * 0.14}s ease`;
-      el.style.opacity = '1';
-    });
-    setTimeout(done, 400 + rows.length * 140);
-  }
-
-  // 初始隐藏输出行，准备动画
-  function prepOutput() {
-    const rows = sqlEl.parentElement.querySelectorAll('.terminal__row');
-    rows.forEach((el) => { el.style.opacity = '0'; });
-  }
-
-  function loop() {
-    if (REDUCED) {
-      setOutput(terminalSteps[0]);
-      return;
+    reset = setTimeout(() => { button.textContent = labels[lang].copy }, 2300)
+  })
+  if (box.classList.contains('command')) box.append(button)
+  else {
+    let bar = box.querySelector('.code-header')
+    if (!bar) {
+      bar = document.createElement('div')
+      bar.className = 'code-header'
+      bar.textContent = box.classList.contains('demo__panel') ? 'TypeScript' : 'Code'
+      box.prepend(bar)
     }
-    stepIdx = (stepIdx + 1) % terminalSteps.length;
-    playStep(terminalSteps[stepIdx], () => {
-      caretEl.style.opacity = '1';
-      setTimeout(loop, 2600);
-    });
+    bar.append(button)
   }
-
-  // 点击终端重跑当前步
-  const terminal = document.querySelector('.terminal');
-  if (terminal && terminalSteps.length) {
-    terminal.addEventListener('click', () => {
-      if (REDUCED) return;
-      cancelAnimationFrame(rafId);
-      prepOutput();
-      playStep(terminalSteps[stepIdx], () => {
-        setTimeout(loop, 2600);
-      });
-    });
-
-    // 启动
-    prepOutput();
-    if (REDUCED) {
-      setOutput(terminalSteps[0]);
-    } else {
-      // 首步：展示第一条查询，再进入循环
-      stepIdx = -1;
-      loop();
-    }
-  }
-
-  /* ------------------------------------------------------------------ *
-   * 滚动揭示
-   * ------------------------------------------------------------------ */
-
-  const revealEls = document.querySelectorAll('.reveal');
-
-  if (REDUCED) {
-    revealEls.forEach((el) => el.classList.add('in-view'));
-  } else if ('IntersectionObserver' in window) {
-    const io = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('in-view');
-            io.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.15, rootMargin: '0px 0px -8% 0px' },
-    );
-    revealEls.forEach((el) => io.observe(el));
-  } else {
-    revealEls.forEach((el) => el.classList.add('in-view'));
-  }
-
-  /* ------------------------------------------------------------------ *
-   * 事实计数：data-count 数字滚动
-   * ------------------------------------------------------------------ */
-
-  const counters = document.querySelectorAll('[data-count]');
-
-  function animateCount(el) {
-    const target = Number(el.dataset.count || 0);
-    const dur = 1400;
-    const start = performance.now();
-    const tick = (now) => {
-      const p = Math.min((now - start) / dur, 1);
-      const eased = 1 - Math.pow(1 - p, 3);
-      el.textContent = String(Math.round(target * eased));
-      if (p < 1) requestAnimationFrame(tick);
-      else el.textContent = String(target);
-    };
-    requestAnimationFrame(tick);
-  }
-
-  if (counters.length) {
-    if (REDUCED) {
-      counters.forEach((el) => { el.textContent = el.dataset.count; });
-    } else if ('IntersectionObserver' in window) {
-      const cio = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting) {
-              animateCount(entry.target);
-              cio.unobserve(entry.target);
-            }
-          });
-        },
-        { threshold: 0.5 },
-      );
-      counters.forEach((el) => cio.observe(el));
-    } else {
-      counters.forEach((el) => { el.textContent = el.dataset.count; });
-    }
-  }
-
-  /* ------------------------------------------------------------------ *
-   * 用法 Tab 切换
-   * ------------------------------------------------------------------ */
-
-  const tabs = document.querySelectorAll('.demo__tab');
-  const panels = document.querySelectorAll('.demo__panel');
-
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const target = tab.dataset.tab;
-      tabs.forEach((t) => {
-        const active = t === tab;
-        t.classList.toggle('is-active', active);
-        t.setAttribute('aria-selected', String(active));
-      });
-      panels.forEach((panel) => {
-        const active = panel.dataset.panel === target;
-        panel.classList.toggle('is-active', active);
-        // 重新触发一次 fade-in 动画
-        if (active) {
-          panel.style.animation = 'none';
-          panel.offsetHeight; // reflow
-          panel.style.animation = 'panel-in 0.5s var(--ease-out)';
-        }
-      });
-    });
-  });
-
-  // Tab 键盘方向键支持
-  const tabList = document.querySelector('.demo__tabs');
-  if (tabList) {
-    tabList.addEventListener('keydown', (e) => {
-      const current = Array.from(tabs).findIndex((t) => t === document.activeElement);
-      if (current < 0) return;
-      let next = current;
-      if (e.key === 'ArrowRight') next = (current + 1) % tabs.length;
-      else if (e.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
-      else return;
-      e.preventDefault();
-      tabs[next].focus();
-      tabs[next].click();
-    });
-  }
-
-  /* ------------------------------------------------------------------ *
-   * 导航：滚动后加一点阴影
-   * ------------------------------------------------------------------ */
-
-  const nav = document.querySelector('.nav');
-  if (nav) {
-    const onScroll = () => {
-      nav.classList.toggle('is-scrolled', window.scrollY > 12);
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
-  }
-
-  // panel-in keyframes 注入（避免污染全局样式表）
-  const style = document.createElement('style');
-  style.textContent = '@keyframes panel-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }';
-  document.head.appendChild(style);
-})();
+})
+document.querySelectorAll('pre, .table-wrap, .overflow-x-auto').forEach(block => { block.tabIndex = 0 })
+paintLanguage()

@@ -18,8 +18,8 @@ const ROUTE_NAME_PATTERN = new RegExp(`^${SEGMENT}(-${SEGMENT})*$`)
 // `[param]` — a param must span the entire segment, never glue to static text.
 const DIR_PARAM_PATTERN = /^\[[^\[\]\s]+\]$/
 
-// ASCII-only content for parameter names — `\w` in JS would otherwise let
-// `[用户名]` slip through, so params must stay ASCII-safe in file names.
+// Match the parameter alphabet used by the replacement passes below.
+// Keep spelling and case intact: names become handler-visible keys.
 const ASCII_PARAM = /^[A-Za-z0-9_]+$/
 
 /** Extract every `[param]` token's content, or empty if the name has none. */

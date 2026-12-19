@@ -1,83 +1,25 @@
-# AGENTS.md
+# Repository rules
 
-`@chaeco/auto-router` maps controller file names to routes: a Node plugin pair (`autoRouter`, `staticAutoRouter`) that registers on a host at runtime, and a Worker path (`auto-router-build-manifest` + `createWorkerRouter`) that generates a manifest at build time and matches Fetch requests without touching the filesystem. Everything below is verified against `src/` and `dist/index.d.ts` at version 0.4.1.
+## Implementation
 
-## Key paths
+- Use ESM, two spaces, single quotes and no semicolons in TypeScript and scripts. Comment on decisions and constraints, not syntax.
+- Share discovery, file-name validation and path construction between runtime loading and manifest generation. Preserve the runtime default of TypeScript plus JavaScript, the CLI default of TypeScript only, and the exclusion of declaration files.
+- Keep deterministic registration order, including segment priority and method tie-breaks. Ignore parameter names in route identity; do not record a route the host rejected.
+- Keep the Worker entry and shared ordering code free of Node built-ins and vendor-specific runtime requirements. Leave access control to application middleware.
+- Reject invalid plugin configuration at creation. Log and skip per-file failures and missing directories. Preserve public error text or update the matching tests and documentation with any intentional change.
+- Keep the root and Worker exports, generated declarations, packaged-consumer checks and both README API sections consistent.
 
-| Path | Responsibility |
-|---|---|
-| `src/index.ts` | Root entry. Re-exports `autoRouter`, `staticAutoRouter`, `createHandler`, `isRouteConfig` and the public types. Keep this list in sync with `dist/index.d.ts`. |
-| `src/auto-router.ts` | `autoRouter(options)` factory: validates removed auth options, compiles `ignore`, expands a config array plus prefix arrays into one batch, returns the plugin that calls `loadRoutes`. |
-| `src/load-routes.ts` | Batch driver: scans each config, sorts every candidate once, imports modules concurrently with `Promise.allSettled`, registers in sorted order, reads each module's default export. All "failed to load" error text lives here. |
-| `src/scan-controllers.ts` | The single directory scanner shared by the runtime plugin and the manifest CLI. Depth-first, entries sorted by name, symlink handling, `.ts`/`.js` extension filter, prefix join. |
-| `src/parse-route.ts` | File-name and directory-name grammar: `[param]` validation, ASCII parameter names, and the three-regex pass that turns a route name into an Express path. |
-| `src/validation.ts` | File-name acceptance: method-only names, `{method}-` prefixes, wrong-case hints. Uses `HTTP_METHODS` from `src/constants.ts`. |
-| `src/route-order.ts` | Ordering and identity: `compareSegments`/`compareRouteOrder`, `routeDedupeKey` (Node), `workerRouteKey` (Worker), `pathSegments`. |
-| `src/handler.ts` | `createHandler`, `isRouteConfig`, and the `RouteHandler` / `RouteMiddleware` / `RouteMeta` / `RouteConfig` / `RouteInfo` / `AppRoutesRegistry` / `AppLike` types. |
-| `src/route-registration.ts` | Registration boundary: `app.$routes`, `app.$registeredRoutes`, duplicate skipping, host rejection reporting, per-app pending keys, log sink, summary. |
-| `src/static-router.ts` | `staticAutoRouter(options)`: sorts a caller-supplied route list and registers it; rejects file-name `[param]` syntax. |
-| `src/worker-manifest.ts` | Worker entry (`dist/worker-manifest.js`): `createWorkerRouter`, dedupe at construction, segment matching with `decodeURIComponent`, Koa-style middleware chain, response selection. Must stay free of `fs`/`path`. |
-| `src/build-worker-manifest.ts` | `auto-router-build-manifest` CLI: argument parsing, `generateManifest` (imports, aliases, sorted entries, regenerate hint), exit codes, parent-directory creation. |
-| `src/ignore.ts` | Ignore-pattern compilation and matching against entry basenames before validation. Shared by the scanner and the CLI. |
-| `src/removed-auth.ts` | 0.4.0 guards: throws on removed config keys, warns once on `meta.requiresAuth`, plus the test-only `resetRemovedAuthWarning`. |
-| `src/log.ts` | `LogFn` type shared by every entry. |
-| `src/constants.ts` | `HTTP_METHODS`. |
-| `src/__tests__/` | Jest suites: dispatch priority, routing regressions, worker chain/integration, parse-route, manifest alias compile, entry contract, express host, removed auth, CLI. |
-| `__tests__/` | Committed fixtures shared by the entry-contract and packaged-consumer tests. |
-| `example/` | Hoa app, controllers, `worker-controllers/` and the generated `example/worker-routes.ts`. |
-| `scripts/` | `build-llms.mjs`, `inject-version.js`, `check-package.mjs` (packaged smoke test), `bench.mjs`, `restore-shebang.mjs`, `init-skills.js`. |
-| `docs/` | `benchmarks.md` (baseline) and `index.html` (site docs, version badge injected). |
-| `llms.txt`, `llms-full.txt` | Machine-readable entry point and the concatenated bundle generated by `npm run docs:llms`. |
+## Documentation and generated files
 
-## Commands
+- Keep English and Chinese READMEs aligned: one H1 each, matching section order, one API H3 per public function, matching tables and code examples. Cite source paths and line numbers for behavior and verify them after edits.
+- Keep this guide tracked and included in the package. Keep example-only rules in `example/AGENTS.md` and out of the published package.
+- Never hand-edit `dist/`, `example/worker-routes.ts` or `llms-full.txt`. Check for existing edits before rebuilding. Use `npm run build`, `npm run manifest --prefix example` and `npm run docs:llms`, respectively.
+- Regenerate the LLM bundle after changing `llms.txt`, `README.md` or `docs/benchmarks.md`. Run the generator twice and verify the second run changes nothing.
+- Edit `docs/index.html` directly for the documentation page. Let CI copy it to the site; use `npm run build:docs` for version badges.
 
-| Command | Purpose |
-|---|---|
-| `npm run build` | Clears `dist/`, runs rollup (three JS bundles plus three `.d.ts` files), restores the CLI shebang. |
-| `npm run build:docs` | Rewrites the version badge in `docs/index.html` from `package.json`. `-- --check` fails when the badge is stale (used by CI). |
-| `npm run docs:llms` | Regenerates `llms-full.txt` from `llms.txt` + `README.md` + `docs/benchmarks.md` in that fixed order. Deterministic; run it after editing any of those three. |
-| `npm run docs:readme` | Validate `README.md` and the Chinese edition against the shared five-package README template: section order, fixed table headers, API heading shape, EN/ZH parity. |
-| `npm run docs:llms:check` | Exit 1 when `llms-full.txt` is stale (CI gate; compares on normalised line endings). |
-| `npm run dev` | Rollup watch build. |
-| `npm test` | Jest with `--experimental-vm-modules` (required for ESM). |
-| `npm run test:coverage` | Same suite with coverage output. |
-| `npm run typecheck` | `tsc --noEmit` over `src/` and the fixtures. |
-| `npm run test:package` | Packed-consumer smoke test: `npm pack` into a temp dir, install the tarball offline in a fixture, run the installed CLI bin, typecheck the public types, bundle the generated manifest, execute it, and verify the tarball SHA-256 is unchanged. Accepts `-- path/to.tgz` to verify an existing artifact. |
-| `npm run bench` | Benchmarks against the built `dist/`. Requires `npm run build` first. |
-| `npm run version:bump` | Release helper. |
+## Verification
 
-## Conventions
-
-- TypeScript with 2-space indent, no semicolons, single quotes; `.mjs` scripts follow the same style. Comments explain a decision or a trap, not the syntax.
-- Every doc claim about behavior names a source location (`src/file.ts:line`). When you change behavior, update that citation in `README.md`, `README-zh.md` and the corresponding row tables.
-- The English and Chinese READMEs are contractual twins: same H2 order, same tables, same code blocks. A change to one is a change to both.
-- Public API changes touch three places at once: `src/index.ts` (or `src/worker-manifest.ts`), the `dist/*.d.ts` surface the build emits, and the `## API` section of both READMEs.
-- Error text is part of the contract: tests assert on fragments such as `Duplicate route`, `Framework rejected`, `Failed to scan directory`. Change a message and change its test.
-- Sorting is deterministic by design. Do not replace `compareSegments` with a "simpler" comparator; `dispatch-priority.test.ts` and `routing-regressions.test.ts` assert exact registration order, including the tie-break on method name.
-- Route identity ignores parameter names (`routeDedupeKey`, `workerRouteKey`). Two files that differ only in a parameter name are duplicates on purpose.
-- `src/worker-manifest.ts` and `src/route-order.ts` must remain usable without Node built-ins: the Worker bundle has to run in a runtime that has only `Request`, `Response` and `URL`.
-
-## Gotchas
-
-- **Never hand-edit `dist/`.** It is deleted and rebuilt by `npm run build`; the CLI bundle's shebang is re-applied by `scripts/restore-shebang.mjs` afterwards.
-- **Never hand-edit `example/worker-routes.ts`.** Regenerate it with the command recorded in its own header: `npx auto-router-build-manifest ./worker-controllers ./worker-routes.ts --prefix /sample --fail-on-duplicate` (run from `example/`).
-- **`test:package`, not `test`, is the packaging smoke test.** It is the only check that exercises the installed tarball, the `bin` shim, the published types (including `@ts-expect-error` cases) and the bundled manifest.
-- **Benchmark numbers are machine- and commit-specific.** `docs/benchmarks.md` records one idle-machine run (Windows x64, i5-14400, Node 24.23.0, median of five rounds after one warmup). Re-running on another machine or a busy host varies by up to ~2.5× on the 1,000-route rows. Do not refresh the table from a different environment; reproduce with `npm ci && npm run build && npm run bench` on the same class of machine and say so when you do.
-- **Two extension defaults.** The runtime scanner accepts `.ts` (except `.d.ts`) plus `.js`; the manifest CLI defaults to `--ext ts`. That difference is intentional and tested — do not unify it silently.
-- **Two error policies.** Configuration problems throw when the plugin is created (bad `ignore`, removed auth keys); per-file problems are logged and skipped so one bad controller cannot stop a scan. A missing `dir` is logged, not thrown.
-- **`AGENTS.md` is in `.gitignore`** (local AI files) yet listed in `package.json` → `files`. A pack from a clone without the file omits it without failing, so nothing breaks when it is absent.
-- **`llms-full.txt` is generated.** Editing `README.md` without re-running `npm run docs:llms` leaves the bundle stale. The script normalizes CRLF to LF and trims trailing whitespace, so Windows and POSIX runs agree.
-- **`docs/index.html` is copied into the site by CI** (`pages.yml`), and its version badge is checked with `npm run build:docs -- --check`.
-- **Node 20+ for the Hoa suites.** `entry-contract.test.ts` skips the real-host assertions below Node 20; `engines` still allows 18.
-
-## Verification checklist
-
-Run from the repository root before calling a change done.
-
-1. `npm run typecheck`
-2. `npm test`
-3. `npm run build && npm run test:package`
-4. `npm run build:docs -- --check`
-5. `npm run docs:llms` twice, then `git diff --stat` — no diff on the second run.
-6. For a docs change: confirm one H1 per file, that `## API` has one H3 per public export, that every table row citing `src/…:line` still matches the file, and that `README.md` and `README-zh.md` have the same section order and table count.
-7. For a behavior change: run `npm run bench` only if the change can affect matching or registration, and keep `docs/benchmarks.md` conditions unchanged when quoting numbers.
+- From the repository root, run `npm run typecheck`, `npm run build`, `npm test` and `npm run test:package`. Use Node 20+ to exercise the real Hoa host; preserve Node 18 support for the library.
+- Include focused regression tests for behavior changes. Use `npm run test:coverage` to check coverage. Do not substitute unit tests for the installed-tarball, CLI, declaration and bundled Worker checks.
+- Run `npm run docs:readme`, `npm run docs:llms:check` and `npm run build:docs -- --check`. Check the generated diff and CLI shebang.
+- Run `npm run bench` after building when a change can affect matching or registration. Reproduce the documented environment and report the machine and revision before updating benchmark numbers. Do not replace the baseline with a run on a different or busy host.

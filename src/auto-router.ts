@@ -1,5 +1,6 @@
 import { loadRoutes, type LoadRoutesOptions } from './load-routes'
 import type { AppLike } from './handler'
+import { assertRequiredRoutes, requiredRouteKeys } from './required-routes'
 import type { LogFn } from './log'
 import { compileIgnorePatterns, type IgnorePattern } from './ignore'
 import { assertNoRemovedAuthOptions } from './removed-auth'
@@ -17,6 +18,7 @@ export interface AutoRouterOptions {
   strict?: boolean
   logging?: boolean
   ignore?: IgnorePattern[]
+  requiredRoutes?: readonly { method: string; path: string }[]
   onLog?: LogFn
 }
 
@@ -57,13 +59,14 @@ export function autoRouter(
 ): (app: AppLike<object>) => Promise<void> {
   const optionsArray = Array.isArray(options) ? options : [options]
 
+  const required = optionsArray.flatMap(config => requiredRouteKeys(config.requiredRoutes))
   const expandedOptionsArray: LoadRoutesOptions[] = []
 
   for (const [index, config] of optionsArray.entries()) {
     // Fail fast instead of silently dropping a removed auth promise.
     assertNoRemovedAuthOptions(config, Array.isArray(options) ? `autoRouter() config[${index}]` : 'autoRouter() options')
     // Compile once per config — shared by every prefix the config expands into.
-    // Compile once per config — shared by every prefix the config expands into.
+    // Keep prefix order here; loadRoutes decides priority across the whole batch.
     const ignore = compileIgnorePatterns(config.ignore)
     const prefixes = Array.isArray(config.prefix)
       ? config.prefix
@@ -88,5 +91,6 @@ export function autoRouter(
     }
 
     await loadRoutes(app, expandedOptionsArray)
+    assertRequiredRoutes(app, required)
   }
 }

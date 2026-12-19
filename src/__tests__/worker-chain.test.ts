@@ -118,3 +118,38 @@ describe('Worker identity uses the same segments as matching', () => {
     }
   })
 })
+
+describe('Worker response boundaries', () => {
+  it.each(['content-type', 'CONTENT-TYPE', 'Content-Type'])('honors an explicit %s without appending a second MIME type', async name => {
+    const res = await request([async (ctx, next) => {
+      await next()
+      ctx.res.headers[name] = 'application/problem+json'
+      ctx.res.headers['x-request'] = 'example'
+    }], () => ({ title: 'example' }))
+    expect(res.headers.get('content-type')).toBe('application/problem+json')
+    expect(res.headers.get('x-request')).toBe('example')
+    expect(await res.json()).toEqual({ title: 'example' })
+  })
+
+  it('reports a non-serializable top-level JSON value instead of returning an empty success', async () => {
+    const res = await request([], () => ({ toJSON: () => undefined }))
+    expect(res.status).toBe(500)
+    expect(await res.text()).toContain('Failed to serialize response as JSON')
+  })
+
+  it.each(['throw', 'reject'])('sends a notFound %s through onError once', async mode => {
+    const failure = new Error('fallback unavailable')
+    const onError = jest.fn(() => new Response('unavailable', { status: 503 }))
+    const worker = createWorkerRouter({ routes: [], onError, notFound: () => {
+      if (mode === 'throw') throw failure
+      return Promise.reject(failure)
+    } })
+    const req = new Request('https://example.invalid/missing')
+    const env = { demo: true }
+    const ctx = {}
+    const res = await worker.fetch(req, env, ctx)
+    expect(res.status).toBe(503)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledWith(failure, req, env, ctx)
+  })
+})

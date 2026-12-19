@@ -123,6 +123,10 @@ interface AutoRouterOptions {
     strict?: boolean;
     logging?: boolean;
     ignore?: IgnorePattern[];
+    requiredRoutes?: readonly {
+        method: string;
+        path: string;
+    }[];
     onLog?: LogFn;
 }
 /**
@@ -174,6 +178,11 @@ interface StaticAutoRouterOptions {
     routes: StaticRoute[];
     /** Whether to print registration logs. */
     logging?: boolean;
+    /** Required shapes, checked after all candidates are tried. */
+    requiredRoutes?: readonly {
+        method: string;
+        path: string;
+    }[];
     /** Custom log sink. */
     onLog?: LogFn;
 }

@@ -186,4 +186,18 @@ describe('auto-router-build-manifest CLI', () => {
     expect(generatedContent).toContain('{ pattern: "/api/users"')
     expect(generatedContent).toContain("--ignore '^__'")
   })
+
+  it.each([
+    ['--ext'], ['--prefix'], ['--ignore', '--fail-on-duplicate'],
+    ['--prefix', '--ext', 'js'], ['--fail-on-duplicte'], ['unexpected-path'],
+  ])('rejects an invalid %s argument without overwriting the previous manifest', (...args: string[]) => {
+    const controllersDir = join(testDir, 'controllers')
+    const outputFile = join(testDir, 'routes.ts')
+    mkdirSync(controllersDir)
+    writeFileSync(outputFile, 'previous')
+    const result = spawnSync('node', [cliPath, controllersDir, outputFile, ...args], { encoding: 'utf-8' })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toMatch(/Error:|Usage:/)
+    expect(readFileSync(outputFile, 'utf8')).toBe('previous')
+  })
 })

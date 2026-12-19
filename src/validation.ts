@@ -2,13 +2,11 @@
  * Shared file-name and directory-name validation for auto-router.
  */
 import { HTTP_METHODS } from './constants'
-import { validateRouteName } from './parse-route'
+import { parseRouteName } from './parse-route'
 
-export interface FileNameValidation {
-  valid: boolean
-  method?: string
-  error?: string
-}
+export type FileNameValidation =
+  | { valid: true; method: string; leaf: string }
+  | { valid: false; error: string }
 
 /**
  * Validate a route file name.
@@ -21,11 +19,13 @@ export interface FileNameValidation {
  * - Malformed [param] syntax (e.g. `get-[].ts`, `get-[a][b].ts`)
  * - Unknown file names
  */
-export function validateFileName(fileName: string): FileNameValidation {
-  const nameWithoutExt = fileName.replace(/\.(ts|js)$/, '')
+export function validateFileName(fileName: string, extensions: string = 'both'): FileNameValidation {
+  const nameWithoutExt = extensions === 'both'
+    ? fileName.replace(/\.(ts|js)$/, '')
+    : fileName.slice(0, -extensions.length - 1)
 
   if ((HTTP_METHODS as readonly string[]).includes(nameWithoutExt)) {
-    return { valid: true, method: nameWithoutExt }
+    return { valid: true, method: nameWithoutExt, leaf: '' }
   }
 
   let matchedMethod: string | undefined
@@ -50,19 +50,13 @@ export function validateFileName(fileName: string): FileNameValidation {
     }
   }
 
-  const routeName = nameWithoutExt === matchedMethod ? '' : nameWithoutExt.substring(matchedMethod.length + 1)
-  if (routeName) {
-    try {
-      validateRouteName(routeName)
-    } catch (err) {
-      return {
-        valid: false,
-        error: err instanceof Error ? err.message : String(err),
-      }
-    }
+  const routeName = nameWithoutExt.slice(matchedMethod.length + 1)
+  try {
+    // Parse only once; a method-only file and the legacy empty suffix both mount at the directory.
+    return { valid: true, method: matchedMethod, leaf: parseRouteName(routeName) }
+  } catch (err) {
+    return { valid: false, error: err instanceof Error ? err.message : String(err) }
   }
-
-  return { valid: true, method: matchedMethod }
 }
 
 /** Check whether a directory name is an HTTP method keyword (case-insensitive). */

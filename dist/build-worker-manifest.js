@@ -10,9 +10,20 @@ function compareStrings(a, b) {
 function pathSegments(path) {
     return path.split('/').filter(Boolean);
 }
+/** URL serializes Unicode and spaces; compare segment values without turning encoded slashes into separators. */
+function workerLiteral(value) {
+    if (/^[a-zA-Z0-9._~!-]+$/.test(value))
+        return value;
+    try {
+        return encodeURIComponent(decodeURIComponent(value));
+    }
+    catch {
+        return value;
+    }
+}
 /** Worker treats every colon-leading segment as one parameter and skips empty segments. */
 function workerRouteKey(method, segments) {
-    return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : s).join('/');
+    return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : workerLiteral(s)).join('/');
 }
 function compareSegments(a, b) {
     let literalOrder = 0;
@@ -54,8 +65,8 @@ const ROUTE_NAME_PATTERN = new RegExp(`^${SEGMENT}(-${SEGMENT})*$`);
 // A directory segment is either pure static text or a single whole-segment
 // `[param]` — a param must span the entire segment, never glue to static text.
 const DIR_PARAM_PATTERN = /^\[[^\[\]\s]+\]$/;
-// ASCII-only content for parameter names — `\w` in JS would otherwise let
-// `[用户名]` slip through, so params must stay ASCII-safe in file names.
+// Match the parameter alphabet used by the replacement passes below.
+// Keep spelling and case intact: names become handler-visible keys.
 const ASCII_PARAM = /^[A-Za-z0-9_]+$/;
 /** Extract every `[param]` token's content, or empty if the name has none. */
 function paramTokens(name) {
@@ -145,10 +156,12 @@ function parseDirectorySegment(segment) {
  * - Malformed [param] syntax (e.g. `get-[].ts`, `get-[a][b].ts`)
  * - Unknown file names
  */
-function validateFileName(fileName) {
-    const nameWithoutExt = fileName.replace(/\.(ts|js)$/, '');
+function validateFileName(fileName, extensions = 'both') {
+    const nameWithoutExt = extensions === 'both'
+        ? fileName.replace(/\.(ts|js)$/, '')
+        : fileName.slice(0, -extensions.length - 1);
     if (HTTP_METHODS.includes(nameWithoutExt)) {
-        return { valid: true, method: nameWithoutExt };
+        return { valid: true, method: nameWithoutExt, leaf: '' };
     }
     let matchedMethod;
     for (const method of HTTP_METHODS) {
@@ -170,19 +183,14 @@ function validateFileName(fileName) {
             error: `File name must be a valid HTTP method or start with method- (${HTTP_METHODS.join('|')})`,
         };
     }
-    const routeName = nameWithoutExt === matchedMethod ? '' : nameWithoutExt.substring(matchedMethod.length + 1);
-    if (routeName) {
-        try {
-            validateRouteName(routeName);
-        }
-        catch (err) {
-            return {
-                valid: false,
-                error: err instanceof Error ? err.message : String(err),
-            };
-        }
+    const routeName = nameWithoutExt.slice(matchedMethod.length + 1);
+    try {
+        // Parse only once; a method-only file and the legacy empty suffix both mount at the directory.
+        return { valid: true, method: matchedMethod, leaf: parseRouteName(routeName) };
     }
-    return { valid: true, method: matchedMethod };
+    catch (err) {
+        return { valid: false, error: err instanceof Error ? err.message : String(err) };
+    }
 }
 /** Check whether a directory name is an HTTP method keyword (case-insensitive). */
 function isHttpMethodKeyword(name) {
@@ -340,13 +348,13 @@ function scanControllerFiles(rootDir, options) {
             }
             if (!kind.isFile() || !matchesExtension(name, options.extensions))
                 continue;
-            const validation = validateFileName(name);
-            if (!validation.valid) {
-                options.onInvalidFile?.(entryPath, validation.error ?? 'Invalid file name');
+            const validation = validateFileName(name, options.extensions);
+            if (validation.valid === false) {
+                options.onInvalidFile?.(entryPath, validation.error);
                 continue;
             }
-            const method = validation.method;
-            const leaf = parseRouteName(name.replace(/\.(ts|js)$/, '').slice(method.length + 1));
+            // Custom CLI extensions are already removed; retain dots in the route itself.
+            const { method, leaf } = validation;
             const fullPath = leaf ? `${basePath}/${leaf}` : basePath;
             routes.push({ method, filePath: entryPath, routePath: fullPath });
         }
@@ -367,7 +375,7 @@ function discoverRoutes(dir, { prefix, ignore, ext = 'both', log }) {
         onReadError: (path, err) => report('warn', `⚠️  Skip directory (scan failed): ${path}`, err),
         onStatError: (path, err) => report('warn', `⚠️  Skip entry (stat failed): ${path}`, err),
     }).map(({ method, routePath, filePath }) => ({
-        method, path: (prefix + routePath).replace(/\/+/g, '/'), filePath,
+        method, path: (prefix + routePath).replace(/\/+/g, '/') || '/', filePath,
     }));
 }
 
@@ -458,28 +466,32 @@ function parseArgs(argv) {
     const ignore = [];
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
-        if (arg === '--prefix') {
-            prefix = argv[++i] ?? '/api';
-        }
-        else if (arg === '--ext') {
-            ext = argv[++i] || 'ts';
-        }
-        else if (arg === '--fail-on-duplicate') {
+        if (arg === '--fail-on-duplicate') {
             failOnDuplicate = true;
         }
-        else if (arg === '--ignore') {
-            const pattern = argv[++i];
-            if (pattern === undefined) {
-                console.error('Error: --ignore requires a regex pattern');
+        else if (arg === '--prefix' || arg === '--ext' || arg === '--ignore') {
+            const value = argv[++i];
+            // Empty prefixes are valid. Never consume another option as a missing value.
+            if (value === undefined || value.startsWith('--') || (arg === '--ext' && value === '')) {
+                console.error('Error: ' + arg + ' requires ' + (arg === '--ignore' ? 'a regex pattern' : 'a value'));
                 return null;
             }
-            ignore.push(pattern);
+            if (arg === '--prefix')
+                prefix = value;
+            else if (arg === '--ext')
+                ext = value;
+            else
+                ignore.push(value);
         }
-        else if (!arg.startsWith('--')) {
+        else if (arg.startsWith('--')) {
+            console.error('Error: unknown option ' + arg);
+            return null;
+        }
+        else {
             positional.push(arg);
         }
     }
-    if (positional.length < 2) {
+    if (positional.length !== 2) {
         console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]');
         return null;
     }

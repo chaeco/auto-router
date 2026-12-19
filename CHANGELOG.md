@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.5.0 — 2026-12-19
+
+- Worker literal paths now match equivalent URL-encoded Unicode before parameters. Use `validateHandlers: true` to reject malformed selected handlers or middleware during construction.
+- For host plugins, declare `requiredRoutes` to fail installation if any required method/path is still missing after fallbacks. Existing best-effort registration remains the default.
+- Release verification checks tag, archive identity and nonempty version notes before npm publication.
+
 ## 0.4.1 — 2026-12-11
 
 ### Fixed

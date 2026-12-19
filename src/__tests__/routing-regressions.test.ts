@@ -188,4 +188,23 @@ describe('route discovery, precedence and registration', () => {
       [r.pattern, r.method, r.handler()]
     )).toEqual([...names].sort().map(name => [prefix + '/' + name, 'GET', name]))
   })
+
+  it('registers a method-only controller at / when mounted without a prefix', async () => {
+    writeFileSync(join(dir, 'get.js'), 'export default () => 1')
+    const app: AppLike = { get: jest.fn() }
+    await autoRouter({ dir, prefix: '', logging: false })(app)
+    expect(app.$routes!.all).toEqual([{ method: 'GET', path: '/' }])
+    const manifest = generateManifest({ controllersDir: dir, outputFile: join(root, 'routes.ts'), prefix: '', ext: 'js' })
+    expect(manifest).toContain('pattern: "/"')
+  })
+
+  it.each(['mjs', 'route.mjs'])('uses the entire configured .%s suffix when deriving routes', ext => {
+    const names = ['get', 'post-news.v2', 'get-items-[itemId]']
+    for (const name of names) writeFileSync(join(dir, name + '.' + ext), 'export default () => 1')
+    const manifest = generateManifest({ controllersDir: dir, outputFile: join(root, 'routes.ts'), prefix: '/api', ext })
+    expect(manifest).toContain('pattern: "/api", method: "GET"')
+    expect(manifest).toContain('pattern: "/api/news.v2", method: "POST"')
+    expect(manifest).toContain('pattern: "/api/items/:itemId", method: "GET"')
+    expect(manifest).toContain('"./controllers/get-items-[itemId].' + ext + '"')
+  })
 })

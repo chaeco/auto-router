@@ -1,4 +1,5 @@
 import type { AppLike, RouteConfig, RouteHandler } from './handler'
+import { assertRequiredRoutes, requiredRouteKeys } from './required-routes'
 import type { LogFn } from './log'
 import { validateRouteName } from './parse-route'
 import { compareRouteOrder } from './route-order'
@@ -21,6 +22,8 @@ export interface StaticAutoRouterOptions {
   routes: StaticRoute[]
   /** Whether to print registration logs. */
   logging?: boolean
+  /** Required shapes, checked after all candidates are tried. */
+  requiredRoutes?: readonly { method: string; path: string }[]
   /** Custom log sink. */
   onLog?: LogFn
 }
@@ -28,6 +31,7 @@ export interface StaticAutoRouterOptions {
 /** Static router plugin for runtimes without filesystem access. */
 export function staticAutoRouter(options: StaticAutoRouterOptions) {
   assertNoRemovedAuthOptions(options, 'staticAutoRouter() options')
+  const required = requiredRouteKeys(options.requiredRoutes)
   const { routes, logging = true } = options
 
   return async function (app: AppLike<object>) {
@@ -77,5 +81,6 @@ export function staticAutoRouter(options: StaticAutoRouterOptions) {
       }
     }
     summarize()
+    assertRequiredRoutes(app, required)
   }
 }

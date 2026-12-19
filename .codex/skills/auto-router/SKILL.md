@@ -5,7 +5,7 @@ description: File-based automatic router for Node.js frameworks. Use when creati
 
 # Auto Router
 
-File-based automatic routing: name a file → get a route. No manual registration.
+File-based automatic routing: name a file → get a route. No manual registration. In 0.5.0, set `requiredRoutes` on the Node plugin when a missing method/path must stop startup; otherwise registration remains best effort. Workers can set `validateHandlers: true` to check selected handlers during construction.
 
 ## Quick start
 

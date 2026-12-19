@@ -1,5 +1,7 @@
 # Auto Router — Reference
 
+In 0.5.0, `autoRouter` and `staticAutoRouter` accept `requiredRoutes: [{ method, path }]`. Use the final absolute path including any prefix; parameter names do not change the identity. The check runs after fallback candidates and throws if any required shape is absent. It does not roll back earlier host registrations. `createWorkerRouter({ routes, validateHandlers: true })` validates the selected handler/middleware chain before serving requests.
+
 ## Route conversion algorithm
 
 The `routeName` (everything after `method-` in the file name) goes through three regex passes:

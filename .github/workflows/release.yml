@@ -15,6 +15,7 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   publish:
+    if: github.ref_type == 'tag'
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -26,6 +27,24 @@ jobs:
         with:
           name: npm-package
           path: packed
+      - uses: actions/checkout@v4
+        with:
+          path: source
+      - name: Verify archive identity, release tag and notes before contacting npm
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd packed
+          sha256sum -c SHA256SUMS
+          packages=(./*.tgz)
+          test "${#packages[@]}" -eq 1
+          tar -xOzf "${packages[0]}" package/package.json > package-metadata.json
+          node ../source/scripts/check-release.mjs "$TAG" "$(node -p "require('./package-metadata.json').name")" "$(node -p "require('./package-metadata.json').version")" > release-notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release-notes
+          path: packed/release-notes.md
+          if-no-files-found: error
       - name: Registry auth preflight (never prints the token)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -36,7 +55,7 @@ jobs:
           fi
           npm whoami || { echo "::error::NPM_TOKEN reached npm but was rejected - the token is expired or revoked."; exit 1; }
           npm view @chaeco/auto-router version >/dev/null || { echo "::error::The authenticated account cannot read @chaeco/auto-router - it lacks publish permission on the @chaeco scope."; exit 1; }
-      - name: Publish exactly the verified archive (no checkout, pack or rebuild)
+      - name: Publish exactly the verified archive (no repack or rebuild)
         working-directory: packed
         run: |
           sha256sum -c SHA256SUMS
@@ -54,10 +73,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Create the GitHub Release from CHANGELOG.md
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release-notes
+          path: verified
+      - name: Create the GitHub Release from the verified CHANGELOG notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          node scripts/release-notes.js "${TAG#v}" > notes.md
-          gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag --latest
+          gh release create "$TAG" --title "$TAG" --notes-file verified/release-notes.md --verify-tag --latest

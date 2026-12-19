@@ -53,8 +53,8 @@ const ROUTE_NAME_PATTERN = new RegExp(`^${SEGMENT}(-${SEGMENT})*$`);
 // A directory segment is either pure static text or a single whole-segment
 // `[param]` — a param must span the entire segment, never glue to static text.
 const DIR_PARAM_PATTERN = /^\[[^\[\]\s]+\]$/;
-// ASCII-only content for parameter names — `\w` in JS would otherwise let
-// `[用户名]` slip through, so params must stay ASCII-safe in file names.
+// Match the parameter alphabet used by the replacement passes below.
+// Keep spelling and case intact: names become handler-visible keys.
 const ASCII_PARAM = /^[A-Za-z0-9_]+$/;
 /** Extract every `[param]` token's content, or empty if the name has none. */
 function paramTokens(name) {
@@ -144,10 +144,12 @@ function parseDirectorySegment(segment) {
  * - Malformed [param] syntax (e.g. `get-[].ts`, `get-[a][b].ts`)
  * - Unknown file names
  */
-function validateFileName(fileName) {
-    const nameWithoutExt = fileName.replace(/\.(ts|js)$/, '');
+function validateFileName(fileName, extensions = 'both') {
+    const nameWithoutExt = extensions === 'both'
+        ? fileName.replace(/\.(ts|js)$/, '')
+        : fileName.slice(0, -extensions.length - 1);
     if (HTTP_METHODS.includes(nameWithoutExt)) {
-        return { valid: true, method: nameWithoutExt };
+        return { valid: true, method: nameWithoutExt, leaf: '' };
     }
     let matchedMethod;
     for (const method of HTTP_METHODS) {
@@ -169,19 +171,14 @@ function validateFileName(fileName) {
             error: `File name must be a valid HTTP method or start with method- (${HTTP_METHODS.join('|')})`,
         };
     }
-    const routeName = nameWithoutExt === matchedMethod ? '' : nameWithoutExt.substring(matchedMethod.length + 1);
-    if (routeName) {
-        try {
-            validateRouteName(routeName);
-        }
-        catch (err) {
-            return {
-                valid: false,
-                error: err instanceof Error ? err.message : String(err),
-            };
-        }
+    const routeName = nameWithoutExt.slice(matchedMethod.length + 1);
+    try {
+        // Parse only once; a method-only file and the legacy empty suffix both mount at the directory.
+        return { valid: true, method: matchedMethod, leaf: parseRouteName(routeName) };
     }
-    return { valid: true, method: matchedMethod };
+    catch (err) {
+        return { valid: false, error: err instanceof Error ? err.message : String(err) };
+    }
 }
 /** Check whether a directory name is an HTTP method keyword (case-insensitive). */
 function isHttpMethodKeyword(name) {
@@ -339,13 +336,13 @@ function scanControllerFiles(rootDir, options) {
             }
             if (!kind.isFile() || !matchesExtension(name, options.extensions))
                 continue;
-            const validation = validateFileName(name);
-            if (!validation.valid) {
-                options.onInvalidFile?.(entryPath, validation.error ?? 'Invalid file name');
+            const validation = validateFileName(name, options.extensions);
+            if (validation.valid === false) {
+                options.onInvalidFile?.(entryPath, validation.error);
                 continue;
             }
-            const method = validation.method;
-            const leaf = parseRouteName(name.replace(/\.(ts|js)$/, '').slice(method.length + 1));
+            // Custom CLI extensions are already removed; retain dots in the route itself.
+            const { method, leaf } = validation;
             const fullPath = leaf ? `${basePath}/${leaf}` : basePath;
             routes.push({ method, filePath: entryPath, routePath: fullPath });
         }
@@ -366,7 +363,7 @@ function discoverRoutes(dir, { prefix, ignore, ext = 'both', log }) {
         onReadError: (path, err) => report('warn', `⚠️  Skip directory (scan failed): ${path}`, err),
         onStatError: (path, err) => report('warn', `⚠️  Skip entry (stat failed): ${path}`, err),
     }).map(({ method, routePath, filePath }) => ({
-        method, path: (prefix + routePath).replace(/\/+/g, '/'), filePath,
+        method, path: (prefix + routePath).replace(/\/+/g, '/') || '/', filePath,
     }));
 }
 
@@ -486,6 +483,10 @@ function createRegistration(app, options) {
         // The framework is the commit boundary. Don't reserve the key or report a
         // route or a success line if it rejects this candidate.
         try {
+            if (typeof handler !== 'function' || (middlewares !== undefined &&
+                (!Array.isArray(middlewares) || middlewares.some(m => typeof m !== 'function')))) {
+                throw new TypeError('Expected callable route handler and middleware functions');
+            }
             const result = app[method.toLowerCase()](path, ...(middlewares ?? []), handler);
             // Some frameworks return the (thenable) app itself, not a registration promise.
             if (result !== app && typeof result?.then === 'function') {
@@ -604,6 +605,27 @@ async function loadRoutes(app, configs) {
         registration.summarize();
 }
 
+/** Validate configuration up front, before any host registrations can take effect. */
+function requiredRouteKeys(routes) {
+    if (routes === undefined)
+        return [];
+    if (!Array.isArray(routes))
+        throw new TypeError('requiredRoutes must be an array of method/path entries');
+    return routes.map(route => {
+        if (!route || typeof route.method !== 'string' || !route.method.trim() ||
+            typeof route.path !== 'string' || !route.path.startsWith('/')) {
+            throw new TypeError('requiredRoutes entries need a method and absolute path');
+        }
+        return routeDedupeKey(route.method.trim(), route.path);
+    });
+}
+/** Check accepted registrations after fallback candidates and all prefixes have been tried. */
+function assertRequiredRoutes(app, keys) {
+    const missing = [...new Set(keys)].filter(key => !app.$registeredRoutes?.has(key));
+    if (missing.length)
+        throw new Error('Missing required route(s): ' + missing.join(', '));
+}
+
 /**
  * Auto router plugin - factory function
  *
@@ -638,12 +660,13 @@ async function loadRoutes(app, configs) {
  */
 function autoRouter(options = {}) {
     const optionsArray = Array.isArray(options) ? options : [options];
+    const required = optionsArray.flatMap(config => requiredRouteKeys(config.requiredRoutes));
     const expandedOptionsArray = [];
     for (const [index, config] of optionsArray.entries()) {
         // Fail fast instead of silently dropping a removed auth promise.
         assertNoRemovedAuthOptions(config, Array.isArray(options) ? `autoRouter() config[${index}]` : 'autoRouter() options');
         // Compile once per config — shared by every prefix the config expands into.
-        // Compile once per config — shared by every prefix the config expands into.
+        // Keep prefix order here; loadRoutes decides priority across the whole batch.
         const ignore = compileIgnorePatterns(config.ignore);
         const prefixes = Array.isArray(config.prefix)
             ? config.prefix
@@ -665,12 +688,14 @@ function autoRouter(options = {}) {
             throw new Error('Auto-router plugin requires an application instance');
         }
         await loadRoutes(app, expandedOptionsArray);
+        assertRequiredRoutes(app, required);
     };
 }
 
 /** Static router plugin for runtimes without filesystem access. */
 function staticAutoRouter(options) {
     assertNoRemovedAuthOptions(options, 'staticAutoRouter() options');
+    const required = requiredRouteKeys(options.requiredRoutes);
     const { routes, logging = true } = options;
     return async function (app) {
         if (!app) {
@@ -717,6 +742,7 @@ function staticAutoRouter(options) {
             }
         }
         summarize();
+        assertRequiredRoutes(app, required);
     };
 }
 

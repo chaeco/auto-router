@@ -33,6 +33,8 @@ interface WorkerRouterOptions<TEnv = unknown, TCtx = ExecutionContext> {
     routes: WorkerManifestRoute<TEnv, TCtx>[];
     /** Called once per skipped declaration at construction. Throw to reject duplicate manifests. */
     onDuplicate?: (kept: WorkerManifestRoute<TEnv, TCtx>, skipped: WorkerManifestRoute<TEnv, TCtx>) => void;
+    /** Reject an invalid selected handler or middleware at construction rather than first request. */
+    validateHandlers?: boolean;
     notFound?: (req: Request, env: TEnv, ctx: TCtx) => Response | Promise<Response>;
     onError?: (err: unknown, req: Request, env: TEnv, ctx: TCtx) => Response | Promise<Response>;
 }

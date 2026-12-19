@@ -1,516 +1,101 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>@chaeco/auto-router — File-based automatic router for Node.js</title>
-  <meta name="description" content="Zero-config automatic routing for Node.js frameworks. Map your filesystem to HTTP routes.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto Router · Documentation | Chaeco</title>
+  <meta name="description" content="Map controller files to Node routes or build a manifest for a Fetch Worker.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23102821'/%3E%3Cpath d='M9 8v16m0-8h14m-5-5 5 5-5 5' stroke='%237CEBB1' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
+  <!-- CI copies this reference next to the shared assets; source previews use website/ directly. -->
   <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Space Grotesk', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
-          }
-        }
+    const preview = /\/docs\/(index\.html)?$/.test(location.pathname)
+    const assets = preview ? '../website/' : './'
+    const sheet = document.createElement('link')
+    sheet.rel = 'stylesheet'
+    sheet.href = assets + 'style.css'
+    document.head.append(sheet)
+    document.addEventListener('DOMContentLoaded', () => {
+      if (preview) {
+        document.querySelectorAll('a[href="./index.html"]').forEach(link => { link.href = assets + 'index.html' })
       }
-    }
+      const script = document.createElement('script')
+      script.src = assets + 'app.js'
+      document.head.append(script)
+    })
   </script>
-  <style>
-    :root {
-      /* Light theme colors */
-      --bg-primary: #ffffff;
-      --bg-secondary: #f8fafc;
-      --bg-tertiary: #f1f5f9;
-      --text-primary: #0f172a;
-      --text-secondary: #475569;
-      --text-tertiary: #64748b;
-      --border-color: #e2e8f0;
-      --border-hover: #10b981;
-      --code-bg: #f1f5f9;
-      --code-border: #cbd5e1;
-      --accent: #10b981;
-      --accent-hover: #059669;
-      --hero-glow: rgba(16, 185, 129, 0.1);
-      --nav-bg: rgba(255, 255, 255, 0.8);
-    }
-
-    [data-theme="dark"] {
-      /* Dark theme colors */
-      --bg-primary: #020617;
-      --bg-secondary: #0f172a;
-      --bg-tertiary: #1e293b;
-      --text-primary: #f1f5f9;
-      --text-secondary: #cbd5e1;
-      --text-tertiary: #94a3b8;
-      --border-color: #334155;
-      --border-hover: #10b981;
-      --code-bg: #0f172a;
-      --code-border: #334155;
-      --accent: #10b981;
-      --accent-hover: #34d399;
-      --hero-glow: rgba(16, 185, 129, 0.15);
-      --nav-bg: rgba(2, 6, 23, 0.8);
-    }
-
-    html { scroll-behavior: smooth; }
-
-    body {
-      background: var(--bg-primary);
-      color: var(--text-primary);
-      transition: background-color 0.3s ease, color 0.3s ease;
-    }
-
-    ::-webkit-scrollbar { width: 8px; }
-    ::-webkit-scrollbar-track { background: var(--bg-secondary); }
-    ::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: var(--text-tertiary); }
-
-    .code-block {
-      background: var(--code-bg);
-      border: 1px solid var(--code-border);
-      border-radius: 8px;
-      overflow: hidden;
-      transition: all 0.3s ease;
-    }
-
-    .code-header {
-      background: var(--bg-tertiary);
-      border-bottom: 1px solid var(--border-color);
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .code-dot { width: 12px; height: 12px; border-radius: 50%; }
-
-    .code-content {
-      padding: 16px;
-      overflow-x: auto;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 13px;
-      line-height: 1.7;
-      color: var(--text-secondary);
-    }
-
-    [data-theme="dark"] .code-content { color: #e2e8f0; }
-
-    .keyword { color: #c084fc; }
-    .string { color: #34d399; }
-    .comment { color: var(--text-tertiary); }
-    .function { color: #60a5fa; }
-    .operator { color: #f472b6; }
-    .type { color: #fbbf24; }
-
-    .hero-glow {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      width: 600px;
-      height: 600px;
-      background: radial-gradient(circle, var(--hero-glow) 0%, transparent 70%);
-      pointer-events: none;
-      filter: blur(60px);
-    }
-
-    .feature-card, .section-card {
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-color);
-      border-radius: 12px;
-      transition: all 0.3s ease;
-    }
-
-    .feature-card:hover {
-      border-color: var(--border-hover);
-      transform: translateY(-2px);
-    }
-
-    .nav-bg {
-      background: var(--nav-bg);
-      backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border-color);
-    }
-
-    .btn-theme, .btn-lang {
-      background: var(--bg-tertiary);
-      border: 1px solid var(--border-color);
-      padding: 8px;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: all 0.2s ease;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .btn-theme:hover, .btn-lang:hover {
-      border-color: var(--accent);
-      background: var(--bg-secondary);
-    }
-
-    [data-lang="zh"] .lang-en { display: none; }
-    [data-lang="en"] .lang-zh { display: none; }
-
-    @keyframes fadeInUp {
-      from { opacity: 0; transform: translateY(20px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .animate-fade-in-up { animation: fadeInUp 0.6s ease-out forwards; }
-    .delay-100 { animation-delay: 0.1s; }
-    .delay-200 { animation-delay: 0.2s; }
-    .delay-300 { animation-delay: 0.3s; }
-    .delay-400 { animation-delay: 0.4s; }
-  </style>
+  <noscript><link rel="stylesheet" href="./style.css"></noscript>
 </head>
-<body class="font-sans antialiased" data-lang="en">
-
-  <!-- Navigation -->
-  <nav class="fixed top-0 left-0 right-0 z-50 nav-bg">
-    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-      <a href="./index.html" class="flex items-center gap-3">
-        <div class="w-8 h-8 rounded-lg flex items-center justify-center" style="background: var(--accent);">
-          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"/>
-          </svg>
-        </div>
-        <span class="font-semibold text-lg">@chaeco/auto-router</span>
+<body data-lang="en" class="reference">
+  <a class="skip" href="#main"><span class="lang-en">Skip to content</span><span class="lang-zh">跳至正文</span></a>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="./index.html">
+        <svg class="mark" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 8v16m0-8h14m-5-5 5 5-5 5"/></svg>
+        <strong>Chaeco</strong><span class="divider">/</span>auto-router
       </a>
-
-      <div class="flex items-center gap-6">
-        <a href="#features" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">Features</a>
-        <a href="#features" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">特性</a>
-
-        <a href="#quick-start" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">Quick Start</a>
-        <a href="#quick-start" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">快速开始</a>
-
-        <a href="#file-naming" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">File Naming</a>
-        <a href="#file-naming" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">文件命名</a>
-
-        <a href="#exports" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">Export</a>
-        <a href="#exports" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">导出</a>
-
-        <a href="#auth" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">Auth</a>
-        <a href="#auth" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">认证</a>
-
-        <a href="#api" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">API</a>
-        <a href="#api" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">API</a>
-
-        <a href="./index.html" class="text-sm transition-colors lang-en" style="color: var(--text-secondary);">Home</a>
-        <a href="./index.html" class="text-sm transition-colors lang-zh" style="color: var(--text-secondary);">首页</a>
-
-        <!-- Theme Toggle -->
-        <button class="btn-theme" onclick="toggleTheme()" title="Toggle theme">
-          <svg class="w-5 h-5 theme-icon-sun" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
-          </svg>
-          <svg class="w-5 h-5 theme-icon-moon hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
-          </svg>
+      <button id="menu" type="button" aria-expanded="false" aria-controls="sections"><span class="lang-en">Sections</span><span class="lang-zh">章节</span><span aria-hidden="true"> +</span></button>
+      <nav id="sections" class="sections" aria-label="Sections / 章节">
+        <a href="#quick-start"><span class="lang-en">Quick start</span><span class="lang-zh">快速开始</span></a>
+        <a href="#file-naming"><span class="lang-en">Names</span><span class="lang-zh">文件命名</span></a>
+        <a href="#exports"><span class="lang-en">Handlers</span><span class="lang-zh">导出</span></a>
+        <a href="#auth"><span class="lang-en">Auth</span><span class="lang-zh">认证</span></a>
+        <a href="#api"><span class="lang-en">API</span><span class="lang-zh">API</span></a>
+        <a href="#features"><span class="lang-en">Features</span><span class="lang-zh">特性</span></a>
+      </nav>
+      <nav class="controls" aria-label="Project / 项目">
+        <a href="./index.html"><span class="lang-en">Home</span><span class="lang-zh">首页</span></a>
+        <a href="https://github.com/chaeco/auto-router">GitHub</a>
+        <button type="button" id="locale" aria-label="Switch language / 切换语言"><span class="lang-en">中文</span><span class="lang-zh">EN</span></button>
+        <button type="button" id="theme" aria-label="Dark theme / 深色主题" aria-pressed="false">
+          <svg aria-hidden="true" class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg>
+          <svg aria-hidden="true" class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
         </button>
-
-        <!-- Language Toggle -->
-        <button class="btn-lang" onclick="toggleLang()" title="Switch language">
-          <span class="text-sm font-medium lang-en">中文</span>
-          <span class="text-sm font-medium lang-zh">EN</span>
-        </button>
-
-        <a href="https://github.com/chaeco/auto-router" target="_blank" class="transition-colors" style="color: var(--text-secondary);">
-          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-            <path fill-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clip-rule="evenodd"/>
-          </svg>
-        </a>
-
-        <a href="https://www.npmjs.com/package/@chaeco/auto-router" target="_blank" class="px-4 py-2 rounded-lg text-sm font-medium transition-colors text-white" style="background: var(--accent);">
-          npm
-        </a>
-      </div>
+      </nav>
     </div>
-  </nav>
+  </header>
+  <main id="main">
+    <section id="top" class="intro">
+      <p class="eyebrow">Auto Router &nbsp;/&nbsp; v0.5.0 · MIT</p>
+      <h1><span class="lang-en">Routing guide</span><span class="lang-zh">路由使用指南</span></h1>
+      <p class="lead"><span class="lang-en">Try a Fetch route locally, then follow the naming rules to register controllers on a Node host.</span><span class="lang-zh">先在本地验证一条 Fetch 路由，再按文件命名规则把控制器注册到 Node 宿主。</span></p>
+      <div class="actions"><a href="#quick-start"><span class="lang-en">Run an example</span><span class="lang-zh">运行示例</span> ↓</a><a href="#api"><span class="lang-en">API reference</span><span class="lang-zh">API 参考</span> ↓</a><a href="https://www.npmjs.com/package/@chaeco/auto-router">npm ↗</a></div>
+    </section>
 
-  <!-- Hero Section -->
-  <section class="relative min-h-screen flex items-center justify-center pt-20 pb-12">
-    <div class="hero-glow"></div>
-    <div class="max-w-4xl mx-auto px-6 text-center relative z-10">
-      <div class="animate-fade-in-up opacity-0">
-        <div class="inline-flex items-center gap-2 rounded-full px-4 py-2 mb-8" style="background: var(--bg-secondary); border: 1px solid var(--border-color);">
-          <span class="w-2 h-2 rounded-full animate-pulse" style="background: var(--accent);"></span>
-          <span class="text-sm" style="color: var(--text-secondary);">v0.4.1 · MIT License</span>
-        </div>
+    <section id="quick-start">
+      <h2><span class="lang-en">Quick start</span><span class="lang-zh">快速开始</span></h2>
+      <p><span class="lang-en">Use Node.js 18 or later. Save the second block as <code>demo.mjs</code> and run <code>node demo.mjs</code>. This request stays in memory.</span><span class="lang-zh">使用 Node.js 18 或更高版本。把第二段代码保存为 <code>demo.mjs</code>，执行 <code>node demo.mjs</code>。请求只在内存中处理。</span></p>
+      <div class="command"><code>npm install @chaeco/auto-router</code></div>
+      <div class="code-block">
+        <div class="code-header">demo.mjs</div>
+        <pre class="code-content"><span class="keyword">import</span> { createWorkerRouter } from '@chaeco/auto-router/worker-manifest'
+
+<span class="keyword">const</span> router = createWorkerRouter({
+  routes: [{
+    method: 'GET',
+    pattern: <span class="string">'/users/:id'</span>,
+    handler: ctx =&gt; ({ id: ctx.params.id }),
+  }],
+})
+const request = new Request('https://example.test/users/42')
+const response = await router.fetch(request, {}, {})
+console.log(await response.text()) // {"id":"42"}</pre>
       </div>
+      <h3><span class="lang-en">Register controller files on Hoa</span><span class="lang-zh">在 Hoa 中注册控制器文件</span></h3>
+      <p><span class="lang-en">For the Node path, install <code>hoa</code> and <code>@hoajs/router</code> too. Run this from the directory containing your compiled controllers. Wait for registration before serving requests.</span><span class="lang-zh">Node 路径还需安装 <code>hoa</code> 和 <code>@hoajs/router</code>。在包含编译后的控制器目录的位置运行，等注册完成后再接收请求。</span></p>
+      <div class="code-block">
+        <div class="code-header">app.ts</div>
+        <pre class="code-content"><span class="keyword">import</span> { Hoa } from 'hoa'
+<span class="keyword">import</span> { router } from '@hoajs/router'
+<span class="keyword">import</span> { autoRouter, type AppLike } from '@chaeco/auto-router'
 
-      <h1 class="text-5xl md:text-7xl font-bold mb-6 leading-tight animate-fade-in-up opacity-0 delay-100">
-        <span class="lang-en">File-based</span>
-        <span class="lang-zh">基于文件的</span>
-        <br>
-        <span style="color: var(--accent);">
-          <span class="lang-en">Automatic Router</span>
-          <span class="lang-zh">自动路由</span>
-        </span>
-      </h1>
-
-      <p class="text-xl md:text-2xl mb-8 max-w-2xl mx-auto animate-fade-in-up opacity-0 delay-200" style="color: var(--text-secondary);">
-        <span class="lang-en">Map your filesystem to HTTP routes. Zero configuration, full TypeScript support, works with any Node.js framework.</span>
-        <span class="lang-zh">文件系统映射为 HTTP 路由。零配置，完整的 TypeScript 支持，适用于任何 Node.js 框架。</span>
-      </p>
-
-      <div class="flex flex-col sm:flex-row items-center justify-center gap-4 mb-12 animate-fade-in-up opacity-0 delay-300">
-        <div class="flex items-center rounded-lg px-4 py-3 font-mono text-sm" style="background: var(--bg-secondary); border: 1px solid var(--border-color);">
-          <span class="mr-3" style="color: var(--text-tertiary);">$</span>
-          <span style="color: var(--accent);">npm install @chaeco/auto-router</span>
-        </div>
-        <a href="https://github.com/chaeco/auto-router" target="_blank" class="flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-medium transition-colors" style="background: var(--bg-secondary); border: 1px solid var(--border-color);">
-          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-            <path fill-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clip-rule="evenodd"/>
-          </svg>
-          <span class="lang-en">View on GitHub</span>
-          <span class="lang-zh">GitHub 仓库</span>
-        </a>
+const app = new Hoa().extend(router()) as Hoa &amp; AppLike
+<span class="keyword">await</span> autoRouter({ dir: './controllers', prefix: '/api' })(app)
+export default app</pre>
       </div>
+      <a href="https://github.com/chaeco/auto-router/tree/main/example"><span class="lang-en">Complete Hoa example</span><span class="lang-zh">完整 Hoa 示例</span> ↗</a>
+    </section>
 
-      <!-- Framework badges -->
-      <div class="flex flex-wrap items-center justify-center gap-3 animate-fade-in-up opacity-0 delay-400">
-        <span class="text-sm lang-en" style="color: var(--text-tertiary);">Works with:</span>
-        <span class="text-sm lang-zh" style="color: var(--text-tertiary);">支持框架：</span>
-        <span class="px-3 py-1 rounded text-sm" style="background: var(--bg-secondary); color: var(--text-secondary);">Hoa</span>
-        <span class="px-3 py-1 rounded text-sm" style="background: var(--bg-secondary); color: var(--text-secondary);">Koa</span>
-        <span class="px-3 py-1 rounded text-sm" style="background: var(--bg-secondary); color: var(--text-secondary);">Express</span>
-        <span class="px-3 py-1 rounded text-sm" style="background: var(--bg-secondary); color: var(--text-secondary);">Fastify</span>
-        <span class="px-3 py-1 rounded text-sm" style="background: var(--bg-secondary); color: var(--text-secondary);">Hono</span>
-      </div>
-    </div>
-  </section>
-
-  <!-- Features Section -->  <section id="features" class="py-24" style="border-top: 1px solid var(--border-color);">
-    <div class="max-w-6xl mx-auto px-6">
-      <div class="text-center mb-16">
-        <h2 class="text-3xl md:text-4xl font-bold mb-4">
-          <span class="lang-en">Everything you need</span>
-          <span class="lang-zh">功能齐全</span>
-        </h2>
-        <p class="text-lg max-w-2xl mx-auto" style="color: var(--text-tertiary);">
-          <span class="lang-en">Powerful features that make routing effortless. No magic, just sensible defaults.</span>
-          <span class="lang-zh">强大的功能让路由变得轻松。没有魔法，只有合理的默认值。</span>
-        </p>
-      </div>
-
-      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">Zero Configuration</span>
-            <span class="lang-zh">零配置</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Just point to your controllers directory. Routes are automatically discovered from file structure.</span>
-            <span class="lang-zh">只需指向控制器目录。路由会自动从文件结构中发现。</span>
-          </p>
-        </div>
-
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">Nested Directories</span>
-            <span class="lang-zh">嵌套目录</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Build complex route hierarchies with nested folders. Path parameters work in both files and directories.</span>
-            <span class="lang-zh">使用嵌套文件夹构建复杂的路由层次结构。路径参数在文件和目录中都有效。</span>
-          </p>
-        </div>
-
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">Metadata Pass-through</span>
-            <span class="lang-zh">元数据透传</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Attach any metadata you like with createHandler and read it from app.$routes.all. The router records it — it never interprets it. Authentication stays in your own middleware.</span>
-            <span class="lang-zh">用 createHandler 挂上任意元数据，再从 app.$routes.all 读取。路由只记录，不解释。认证由你自己的中间件执行。</span>
-          </p>
-        </div>
-
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">TypeScript First</span>
-            <span class="lang-zh">TypeScript 优先</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Full generic support with RouteHandler&lt;TCtx, TRes&gt;. Works with any framework's context type.</span>
-            <span class="lang-zh">完整的泛型支持 RouteHandler&lt;TCtx, TRes&gt;。适用于任何框架的上下文类型。</span>
-          </p>
-        </div>
-
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">Multi-Prefix Support</span>
-            <span class="lang-zh">多前缀支持</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Register the same controllers under multiple prefixes for API versioning or locale-based routing.</span>
-            <span class="lang-zh">将相同的控制器注册到多个前缀下，支持 API 版本控制或基于区域的路由。</span>
-          </p>
-        </div>
-
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">Cloudflare Workers</span>
-            <span class="lang-zh">Cloudflare Workers</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Build-time manifest CLI + zero-dependency createWorkerRouter for native Workers support with fetch(req, env, ctx).</span>
-            <span class="lang-zh">构建时清单 CLI + 零依赖 createWorkerRouter，原生支持 Workers 的 fetch(req, env, ctx)。</span>
-          </p>
-        </div>
-
-        <div class="feature-card p-6">
-          <div class="w-10 h-10 rounded-lg flex items-center justify-center mb-4" style="background: rgba(16, 185, 129, 0.1);">
-            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
-            </svg>
-          </div>
-          <h3 class="text-lg font-semibold mb-2">
-            <span class="lang-en">Ignore Patterns</span>
-            <span class="lang-zh">忽略规则</span>
-          </h3>
-          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
-            <span class="lang-en">Skip files or folders by regex on their names — scoped to files, folders, or both.</span>
-            <span class="lang-zh">按名称正则跳过文件或文件夹，可限定到文件、文件夹或两者。</span>
-          </p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Quick Start Section -->
-  <section id="quick-start" class="py-24" style="border-top: 1px solid var(--border-color);">
-    <div class="max-w-6xl mx-auto px-6">
-      <div class="text-center mb-16">
-        <h2 class="text-3xl md:text-4xl font-bold mb-4">
-          <span class="lang-en">Quick Start</span>
-          <span class="lang-zh">快速开始</span>
-        </h2>
-        <p class="text-lg max-w-2xl mx-auto" style="color: var(--text-tertiary);">
-          <span class="lang-en">Get started in minutes. Just two steps.</span>
-          <span class="lang-zh">几分钟即可开始。只需两步。</span>
-        </p>
-      </div>
-
-      <div class="grid lg:grid-cols-2 gap-8">
-        <!-- Step 1 -->
-        <div>
-          <div class="flex items-center gap-3 mb-4">
-            <div class="w-8 h-8 rounded-full flex items-center justify-center text-white font-semibold text-sm" style="background: var(--accent);">1</div>
-            <h3 class="text-xl font-semibold">
-              <span class="lang-en">Create your controllers</span>
-              <span class="lang-zh">创建控制器</span>
-            </h3>
-          </div>
-          <p class="mb-6 ml-11" style="color: var(--text-tertiary);">
-            <span class="lang-en">File names define HTTP routes. Use [param] for dynamic segments.</span>
-            <span class="lang-zh">文件名定义 HTTP 路由。使用 [param] 表示动态参数。</span>
-          </p>
-
-          <div class="section-card p-6">
-            <div class="font-mono text-sm space-y-1">
-              <div class="flex items-center gap-2 mb-3">
-                <span>📁</span><span style="color: #60a5fa;">controllers/</span>
-              </div>
-              <div class="flex items-center gap-2 ml-6">
-                <span style="color: #34d399;">get-users.ts</span>
-                <span style="color: var(--text-tertiary);">→</span>
-                <span style="color: #f59e0b;">GET /api/users</span>
-              </div>
-              <div class="flex items-center gap-2 ml-6">
-                <span style="color: #34d399;">get-[id].ts</span>
-                <span style="color: var(--text-tertiary);">→</span>
-                <span style="color: #f59e0b;">GET /api/:id</span>
-              </div>
-              <div class="flex items-center gap-2 ml-6">
-                <span style="color: #34d399;">post-login.ts</span>
-                <span style="color: var(--text-tertiary);">→</span>
-                <span style="color: #f59e0b;">POST /api/login</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Step 2 -->
-        <div>
-          <div class="flex items-center gap-3 mb-4">
-            <div class="w-8 h-8 rounded-full flex items-center justify-center text-white font-semibold text-sm" style="background: var(--accent);">2</div>
-            <h3 class="text-xl font-semibold">
-              <span class="lang-en">Mount the router</span>
-              <span class="lang-zh">挂载路由器</span>
-            </h3>
-          </div>
-          <p class="mb-6 ml-11" style="color: var(--text-tertiary);">
-            <span class="lang-en">Just one line to register all routes automatically.</span>
-            <span class="lang-zh">只需一行代码即可自动注册所有路由。</span>
-          </p>
-
-          <div class="code-block">
-            <div class="code-header">
-              <div class="code-dot bg-red-500"></div>
-              <div class="code-dot bg-yellow-500"></div>
-              <div class="code-dot bg-green-500"></div>
-              <span class="text-sm ml-2" style="color: var(--text-tertiary);">app.ts</span>
-            </div>
-            <pre class="code-content"><span class="keyword">import</span> { autoRouter } <span class="keyword">from</span> <span class="string">'@chaeco/auto-router'</span>
-
-<span class="keyword">const</span> app = <span class="function">createApp</span>()
-
-app.<span class="function">extend</span>(
-  <span class="function">autoRouter</span>({
-    <span class="string">dir</span>: <span class="string">'./controllers'</span>,
-    <span class="string">prefix</span>: <span class="string">'/api'</span>,
-  })
-)
-
-app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-  <!-- File Naming Convention -->
-  <section id="file-naming" class="py-24" style="border-top: 1px solid var(--border-color);">
+    <section id="file-naming">
     <div class="max-w-6xl mx-auto px-6">
       <div class="text-center mb-12">
         <h2 class="text-3xl md:text-4xl font-bold mb-4">
@@ -663,7 +248,7 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
   </section>
 
   <!-- Export Methods -->
-  <section id="exports" class="py-24" style="border-top: 1px solid var(--border-color);">
+  <section id="exports">
     <div class="max-w-6xl mx-auto px-6">
       <div class="text-center mb-12">
         <h2 class="text-3xl md:text-4xl font-bold mb-4">
@@ -754,7 +339,7 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
   </section>
 
   <!-- Auth belongs to the application -->
-  <section id="auth" class="py-24" style="border-top: 1px solid var(--border-color);">
+  <section id="auth">
     <div class="max-w-6xl mx-auto px-6">
       <div class="text-center mb-12">
         <h2 class="text-3xl md:text-4xl font-bold mb-4">
@@ -832,8 +417,8 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
           <span class="lang-zh">元数据只是数据</span>
         </h3>
         <p class="text-sm mb-4" style="color: var(--text-tertiary);">
-          <span class="lang-en">Everything you pass to createHandler lands on app.$routes.all[].meta verbatim — descriptions, tags, roles, audit flags. Nothing in the router reads it, so enforcement must live in middleware.</span>
-          <span class="lang-zh">你传给 createHandler 的一切都会原样落到 app.$routes.all[].meta —— 描述、标签、角色、审计标记。路由不会读取它，所以约束必须放在中间件里。</span>
+          <span class="lang-en">The second argument of createHandler is stored in app.$routes.all[].meta. Enforce application policy in middleware.</span>
+          <span class="lang-zh">createHandler 的第二个参数会写入 app.$routes.all[].meta。权限判断放在应用中间件中执行。</span>
         </p>
 
         <div class="code-block">
@@ -862,7 +447,7 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
   </section>
 
   <!-- API Reference Section -->
-  <section id="api" class="py-24" style="border-top: 1px solid var(--border-color);">
+  <section id="api">
     <div class="max-w-6xl mx-auto px-6">
       <div class="text-center mb-12">
         <h2 class="text-3xl md:text-4xl font-bold mb-4">
@@ -870,35 +455,45 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
           <span class="lang-zh">API 参考</span>
         </h2>
         <p class="text-lg max-w-2xl mx-auto" style="color: var(--text-tertiary);">
-          <span class="lang-en">Clean, minimal API. Three main exports.</span>
-          <span class="lang-zh">简洁的 API。三个主要导出。</span>
+          <span class="lang-en">Four Node functions, one Fetch router and the build-time CLI.</span>
+          <span class="lang-zh">四个 Node 函数、一个 Fetch 路由器和构建期命令行工具。</span>
         </p>
       </div>
 
       <!-- autoRouter -->
       <div class="section-card overflow-hidden mb-8">
-        <div class="p-6" style="border-bottom: 1px solid var(--border-color);">
+        <div class="p-6">
           <div class="flex items-center gap-3 flex-wrap">
             <code class="font-mono text-lg" style="color: var(--accent);">autoRouter(options)</code>
             <span class="text-xs px-2 py-1 rounded" style="background: rgba(16, 185, 129, 0.1); color: var(--accent);">Core</span>
           </div>
           <p class="mt-2" style="color: var(--text-tertiary);">
-            <span class="lang-en">Factory function. Returns an async plugin for app.extend().</span>
-            <span class="lang-zh">工厂函数。返回一个用于 app.extend() 的异步插件。</span>
+            <span class="lang-en">Register discovered routes with <code>await autoRouter(options)(app)</code> before serving requests.</span>
+            <span class="lang-zh">使用 <code>await autoRouter(options)(app)</code> 注册发现的路由，等待完成再对外提供服务。</span>
           </p>
         </div>
       </div>
 
+      <div class="section-card p-6 mb-8">
+        <h3><code>staticAutoRouter(options)</code></h3>
+        <p><span class="lang-en">Register an explicit list of routes on the host without scanning the filesystem. Use <code>:id</code> in paths rather than the file-name notation <code>[id]</code>.</span><span class="lang-zh">将显式路由表注册到宿主，无需扫描文件。路径参数使用 <code>:id</code>，而不是文件名写法 <code>[id]</code>。</span></p>
+      </div>
+
+      <div class="section-card p-6 mb-8">
+        <h3><code>isRouteConfig(value)</code></h3>
+        <p><span class="lang-en">Check for a route configuration created with <code>createHandler</code>. This is a type guard, not a request validator.</span><span class="lang-zh">判断给定值是否为 <code>createHandler</code> 产生的路由配置。它是类型守卫，不是请求校验器。</span></p>
+      </div>
+
       <!-- createWorkerRouter -->
       <div class="section-card overflow-hidden mb-8">
-        <div class="p-6" style="border-bottom: 1px solid var(--border-color);">
+        <div class="p-6">
           <div class="flex items-center gap-3 flex-wrap">
             <code class="font-mono text-lg" style="color: var(--accent);">createWorkerRouter(options)</code>
-            <span class="text-xs px-2 py-1 rounded" style="background: rgba(59, 130, 246, 0.1); color: #60a5fa;">Workers</span>
+            <span class="text-xs px-2 py-1 rounded" style="background: rgba(59, 130, 246, 0.1); color: var(--accent);">Workers</span>
           </div>
           <p class="mt-2" style="color: var(--text-tertiary);">
-            <span class="lang-en">For Cloudflare Workers. Zero-dependency router with fetch(req, env, ctx) signature. Duplicate routes warn at construction; pass <code>onDuplicate: 'reject'</code> to fail instead, or a function to collect them.</span>
-            <span class="lang-zh">用于 Cloudflare Workers。零依赖路由器，支持 fetch(req, env, ctx) 签名。重复路由在构造时警告；传 <code>onDuplicate: 'reject'</code> 改为直接失败，或传函数自行收集。</span>
+            <span class="lang-en">For Cloudflare Workers. Zero-dependency router with fetch(req, env, ctx) signature. Duplicate routes warn at construction; use the <code>onDuplicate(kept, skipped)</code> callback to collect duplicates or throw to reject them. Errors from handlers and <code>notFound</code> go to <code>onError</code>.</span>
+            <span class="lang-zh">用于 Cloudflare Workers。零依赖路由器，支持 fetch(req, env, ctx) 签名。重复路由在构造时警告；在 <code>onDuplicate(kept, skipped)</code> 回调中收集重复项，或抛错拒绝清单。处理函数与 <code>notFound</code> 的错误会交给 <code>onError</code>。</span>
           </p>
         </div>
         <div class="p-6">
@@ -915,14 +510,14 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
 
       <!-- manifest CLI -->
       <div class="section-card overflow-hidden mb-8">
-        <div class="p-6" style="border-bottom: 1px solid var(--border-color);">
+        <div class="p-6">
           <div class="flex items-center gap-3 flex-wrap">
             <code class="font-mono text-lg" style="color: var(--accent);">auto-router-build-manifest &lt;dir&gt; &lt;out&gt;</code>
-            <span class="text-xs px-2 py-1 rounded" style="background: rgba(59, 130, 246, 0.1); color: #60a5fa;">CLI</span>
+            <span class="text-xs px-2 py-1 rounded" style="background: rgba(59, 130, 246, 0.1); color: var(--accent);">CLI</span>
           </div>
           <p class="mt-2" style="color: var(--text-tertiary);">
-            <span class="lang-en">Generates the route manifest a Worker imports at build time. Flags: <code>--prefix</code>, <code>--ext</code>, <code>--ignore</code>, and <code>--fail-on-duplicate</code> to stop the build on a duplicate route.</span>
-            <span class="lang-zh">在构建时生成 Worker 导入的路由清单。参数：<code>--prefix</code>、<code>--ext</code>、<code>--ignore</code>，以及 <code>--fail-on-duplicate</code>（遇到重复路由直接让构建失败）。</span>
+            <span class="lang-en">Generates the route manifest a Worker imports at build time. Flags: <code>--prefix</code>, <code>--ext</code>, <code>--ignore</code>, and <code>--fail-on-duplicate</code> to stop the build on a duplicate route. Provide exactly two positional arguments. Custom suffixes such as <code>--ext route.mjs</code> are removed from the URL.</span>
+            <span class="lang-zh">在构建时生成 Worker 导入的路由清单。参数：<code>--prefix</code>、<code>--ext</code>、<code>--ignore</code>，以及 <code>--fail-on-duplicate</code>（遇到重复路由直接让构建失败）。必须传入两个位置参数。自定义后缀如 <code>--ext route.mjs</code> 不会进入 URL。</span>
           </p>
         </div>
         <div class="p-6">
@@ -935,7 +530,7 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
 
       <!-- createHandler -->
       <div class="section-card overflow-hidden mb-8">
-        <div class="p-6" style="border-bottom: 1px solid var(--border-color);">
+        <div class="p-6">
           <div class="flex items-center gap-3 flex-wrap">
             <code class="font-mono text-lg" style="color: var(--accent);">createHandler(handler, meta?, middlewares?)</code>
             <span class="text-xs px-2 py-1 rounded" style="background: rgba(16, 185, 129, 0.1); color: var(--accent);">Export</span>
@@ -950,127 +545,145 @@ app.<span class="function">listen</span>(<span class="string">3000</span>)</pre>
   </section>
 
   <!-- Footer -->
-  <footer class="py-12" style="border-top: 1px solid var(--border-color);">
+
+    <section id="features">
     <div class="max-w-6xl mx-auto px-6">
-      <div class="flex flex-col md:flex-row items-center justify-between gap-6">
-        <div class="flex items-center gap-3">
-          <div class="w-8 h-8 rounded-lg flex items-center justify-center" style="background: var(--accent);">
-            <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"/>
-            </svg>
-          </div>
-          <span class="font-semibold">@chaeco/auto-router</span>
-        </div>
-
-        <div class="flex items-center gap-6">
-          <a href="https://github.com/chaeco/auto-router" target="_blank" class="text-sm transition-colors" style="color: var(--text-tertiary);">
-            GitHub
-          </a>
-          <a href="https://www.npmjs.com/package/@chaeco/auto-router" target="_blank" class="text-sm transition-colors" style="color: var(--text-tertiary);">
-            npm
-          </a>
-          <a href="https://github.com/chaeco/auto-router/blob/main/LICENSE" target="_blank" class="text-sm transition-colors" style="color: var(--text-tertiary);">
-            MIT License
-          </a>
-        </div>
-
-        <p class="text-sm" style="color: var(--text-tertiary);">
-          <span class="lang-en">Built with ❤️ by</span>
-          <span class="lang-zh">由</span>
-          <a href="https://github.com/iptodays" target="_blank" class="transition-colors" style="color: var(--text-secondary);">iptodays</a>
-          <span class="lang-zh"> 用 ❤️ 构建</span>
+      <div class="text-center mb-16">
+        <h2 class="text-3xl md:text-4xl font-bold mb-4">
+          <span class="lang-en">Routing features</span>
+          <span class="lang-zh">路由特性</span>
+        </h2>
+        <p class="text-lg max-w-2xl mx-auto" style="color: var(--text-tertiary);">
+          <span class="lang-en">Compare automatic discovery, route metadata and Worker support.</span>
+          <span class="lang-zh">了解自动发现、多前缀、路由元数据和 Worker 支持。</span>
         </p>
       </div>
+
+      <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">Zero Configuration</span>
+            <span class="lang-zh">零配置</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Just point to your controllers directory. Routes are automatically discovered from file structure.</span>
+            <span class="lang-zh">只需指向控制器目录。路由会自动从文件结构中发现。</span>
+          </p>
+        </div>
+
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">Nested Directories</span>
+            <span class="lang-zh">嵌套目录</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Build complex route hierarchies with nested folders. Path parameters work in both files and directories.</span>
+            <span class="lang-zh">使用嵌套文件夹构建复杂的路由层次结构。路径参数在文件和目录中都有效。</span>
+          </p>
+        </div>
+
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">Metadata Pass-through</span>
+            <span class="lang-zh">元数据透传</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Attach metadata with createHandler and read it from app.$routes.all. Authentication stays in your own middleware.</span>
+            <span class="lang-zh">用 createHandler 挂上任意元数据，再从 app.$routes.all 读取。路由只记录，不解释。认证由你自己的中间件执行。</span>
+          </p>
+        </div>
+
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">TypeScript First</span>
+            <span class="lang-zh">TypeScript 优先</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Full generic support with RouteHandler&lt;TCtx, TRes&gt;. Works with any framework's context type.</span>
+            <span class="lang-zh">完整的泛型支持 RouteHandler&lt;TCtx, TRes&gt;。适用于任何框架的上下文类型。</span>
+          </p>
+        </div>
+
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">Multi-Prefix Support</span>
+            <span class="lang-zh">多前缀支持</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Register the same controllers under multiple prefixes for API versioning or locale-based routing.</span>
+            <span class="lang-zh">将相同的控制器注册到多个前缀下，支持 API 版本控制或基于区域的路由。</span>
+          </p>
+        </div>
+
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">Cloudflare Workers</span>
+            <span class="lang-zh">Cloudflare Workers</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Build-time manifest CLI + zero-dependency createWorkerRouter for native Workers support with fetch(req, env, ctx).</span>
+            <span class="lang-zh">构建时清单 CLI + 零依赖 createWorkerRouter，原生支持 Workers 的 fetch(req, env, ctx)。</span>
+          </p>
+        </div>
+
+        <div class="feature-card p-6">
+          <div>
+            <svg class="w-5 h-5" style="color: var(--accent);" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+            </svg>
+          </div>
+          <h3 class="text-lg font-semibold mb-2">
+            <span class="lang-en">Ignore Patterns</span>
+            <span class="lang-zh">忽略规则</span>
+          </h3>
+          <p class="text-sm leading-relaxed" style="color: var(--text-tertiary);">
+            <span class="lang-en">Skip files or folders by regex on their names — scoped to files, folders, or both.</span>
+            <span class="lang-zh">按名称正则跳过文件或文件夹，可限定到文件、文件夹或两者。</span>
+          </p>
+        </div>
+      </div>
     </div>
+  </section>
+  </main>
+  <footer class="footer">
+    <a class="brand" href="./index.html">Chaeco / auto-router</a>
+    <nav aria-label="Links / 链接">
+      <a href="#top"><span class="lang-en">Back to top</span><span class="lang-zh">回到顶部</span> ↑</a>
+      <a href="https://github.com/chaeco/auto-router">GitHub</a>
+      <a href="https://www.npmjs.com/package/@chaeco/auto-router">npm</a>
+      <a href="https://github.com/chaeco/auto-router/blob/main/LICENSE">MIT</a>
+      <a href="https://github.com/iptodays">iptodays</a>
+    </nav>
   </footer>
-
-  <script>
-    // Theme management
-    function initTheme() {
-      const saved = localStorage.getItem('theme');
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const theme = saved || (prefersDark ? 'dark' : 'light');
-      document.documentElement.setAttribute('data-theme', theme);
-      updateThemeIcon(theme);
-    }
-
-    function toggleTheme() {
-      const current = document.documentElement.getAttribute('data-theme');
-      const next = current === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('theme', next);
-      updateThemeIcon(next);
-    }
-
-    function updateThemeIcon(theme) {
-      const sunIcon = document.querySelector('.theme-icon-sun');
-      const moonIcon = document.querySelector('.theme-icon-moon');
-      if (theme === 'dark') {
-        sunIcon.classList.add('hidden');
-        moonIcon.classList.remove('hidden');
-      } else {
-        sunIcon.classList.remove('hidden');
-        moonIcon.classList.add('hidden');
-      }
-    }
-
-    // Language management
-    function initLang() {
-      const saved = localStorage.getItem('lang');
-      const browserLang = navigator.language.toLowerCase();
-      const lang = saved || (browserLang.startsWith('zh') ? 'zh' : 'en');
-      document.body.setAttribute('data-lang', lang);
-      document.documentElement.setAttribute('lang', lang);
-    }
-
-    function toggleLang() {
-      const current = document.body.getAttribute('data-lang');
-      const next = current === 'en' ? 'zh' : 'en';
-      document.body.setAttribute('data-lang', next);
-      document.documentElement.setAttribute('lang', next);
-      localStorage.setItem('lang', next);
-    }
-
-    // Smooth scroll for anchor links
-    document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-      anchor.addEventListener('click', function (e) {
-        e.preventDefault();
-        const target = document.querySelector(this.getAttribute('href'));
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      });
-    });
-
-    // Intersection Observer for animations
-    const observerOptions = { threshold: 0.1, rootMargin: '0px 0px -50px 0px' };
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('animate-fade-in-up');
-          entry.target.style.opacity = '1';
-        }
-      });
-    }, observerOptions);
-
-    document.querySelectorAll('.feature-card, .section-card').forEach(card => {
-      card.style.opacity = '0';
-      observer.observe(card);
-    });
-
-    // System theme change listener
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-      if (!localStorage.getItem('theme')) {
-        const theme = e.matches ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', theme);
-        updateThemeIcon(theme);
-      }
-    });
-
-    // Initialize on load
-    initTheme();
-    initLang();
-  </script>
-
 </body>
 </html>

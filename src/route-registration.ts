@@ -45,6 +45,10 @@ export function createRegistration(app: AppLike<object>, options: RegistrationOp
     // The framework is the commit boundary. Don't reserve the key or report a
     // route or a success line if it rejects this candidate.
     try {
+      if (typeof handler !== 'function' || (middlewares !== undefined &&
+          (!Array.isArray(middlewares) || middlewares.some(m => typeof m !== 'function')))) {
+        throw new TypeError('Expected callable route handler and middleware functions')
+      }
       const result = (app as Record<string, Function>)[method.toLowerCase()](path, ...(middlewares ?? []), handler)
       // Some frameworks return the (thenable) app itself, not a registration promise.
       if (result !== app && typeof result?.then === 'function') {

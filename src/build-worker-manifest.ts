@@ -110,25 +110,27 @@ function parseArgs(argv: string[]): {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === '--prefix') {
-      prefix = argv[++i] ?? '/api'
-    } else if (arg === '--ext') {
-      ext = argv[++i] || 'ts'
-    } else if (arg === '--fail-on-duplicate') {
+    if (arg === '--fail-on-duplicate') {
       failOnDuplicate = true
-    } else if (arg === '--ignore') {
-      const pattern = argv[++i]
-      if (pattern === undefined) {
-        console.error('Error: --ignore requires a regex pattern')
+    } else if (arg === '--prefix' || arg === '--ext' || arg === '--ignore') {
+      const value = argv[++i]
+      // Empty prefixes are valid. Never consume another option as a missing value.
+      if (value === undefined || value.startsWith('--') || (arg === '--ext' && value === '')) {
+        console.error('Error: ' + arg + ' requires ' + (arg === '--ignore' ? 'a regex pattern' : 'a value'))
         return null
       }
-      ignore.push(pattern)
-    } else if (!arg.startsWith('--')) {
+      if (arg === '--prefix') prefix = value
+      else if (arg === '--ext') ext = value
+      else ignore.push(value)
+    } else if (arg.startsWith('--')) {
+      console.error('Error: unknown option ' + arg)
+      return null
+    } else {
       positional.push(arg)
     }
   }
 
-  if (positional.length < 2) {
+  if (positional.length !== 2) {
     console.error('Usage: auto-router-build-manifest <controllersDir> <outputFile> [--prefix /api] [--ext ts] [--ignore <regex>]... [--fail-on-duplicate]')
     return null
   }

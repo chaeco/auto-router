@@ -12,9 +12,15 @@ export function pathSegments(path: string): string[] {
   return path.split('/').filter(Boolean)
 }
 
+/** URL serializes Unicode and spaces; compare segment values without turning encoded slashes into separators. */
+export function workerLiteral(value: string): string {
+  if (/^[a-zA-Z0-9._~!-]+$/.test(value)) return value
+  try { return encodeURIComponent(decodeURIComponent(value)) } catch { return value }
+}
+
 /** Worker treats every colon-leading segment as one parameter and skips empty segments. */
 export function workerRouteKey(method: string, segments: string[]): string {
-  return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : s).join('/')
+  return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : workerLiteral(s)).join('/')
 }
 
 export function compareSegments(a: string[], b: string[]): number {

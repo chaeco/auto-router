@@ -1,152 +1,82 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Auto Router — 文件即路由 · Node.js</title>
-  <meta name="description" content="Auto Router：基于文件结构的 Node.js 自动路由插件。零配置、类型安全、只负责注册路由，认证交给应用中间件，支持 Cloudflare Workers。" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0f14'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' font-weight='700' fill='%2322d3ee' text-anchor='middle'%3E%E2%86%92%3C/text%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto Router | Chaeco</title>
+  <meta name="description" content="Map controller files to Node routes or build a manifest for a Fetch Worker.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23102821'/%3E%3Cpath d='M9 8v16m0-8h14m-5-5 5 5-5 5' stroke='%237CEBB1' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
 </head>
-<body data-lang="zh">
-  <a class="skip-link" href="#main"><span class="lang-zh">跳到主要内容</span><span class="lang-en">Skip to content</span></a>
-
-  <div class="backdrop" aria-hidden="true">
-    <div class="backdrop__grid"></div>
-    <div class="backdrop__glow"></div>
-  </div>
-
+<body data-lang="en" class="landing">
+  <a class="skip" href="#main"><span class="lang-en">Skip to content</span><span class="lang-zh">跳至正文</span></a>
   <header class="nav">
-    <div class="nav__inner">
+    <div class="nav-inner">
       <a class="brand" href="#top">
-        <span class="brand__mark" aria-hidden="true">→</span>
-        <span class="brand__name">auto-router</span>
+        <svg class="mark" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 8v16m0-8h14m-5-5 5 5-5 5"/></svg>
+        <strong>Chaeco</strong><span class="divider">/</span>auto-router
       </a>
-      <nav class="nav__links" aria-label="页面导航" data-aria-zh="页面导航" data-aria-en="Page navigation">
-        <a href="#why"><span class="lang-zh">为什么</span><span class="lang-en">Why</span></a>
-        <a href="#naming"><span class="lang-zh">命名</span><span class="lang-en">Naming</span></a>
-        <a href="#demo"><span class="lang-zh">用法</span><span class="lang-en">Usage</span></a>
-        <a href="#workers">Workers</a>
-        <a href="#install"><span class="lang-zh">安装</span><span class="lang-en">Install</span></a>
-        <a href="./docs.html"><span class="lang-zh">文档</span><span class="lang-en">Docs</span></a>
+      <button id="menu" type="button" aria-expanded="false" aria-controls="sections"><span class="lang-en">Sections</span><span class="lang-zh">章节</span><span aria-hidden="true"> +</span></button>
+      <nav id="sections" class="sections" aria-label="Sections / 章节">
+        <a href="#why"><span class="lang-en">Overview</span><span class="lang-zh">特性</span></a>
+        <a href="#naming"><span class="lang-en">Names</span><span class="lang-zh">命名</span></a>
+        <a href="#demo"><span class="lang-en">Examples</span><span class="lang-zh">示例</span></a>
+        <a href="#workers"><span class="lang-en">Workers</span><span class="lang-zh">Workers</span></a>
+        <a href="#install"><span class="lang-en">Install</span><span class="lang-zh">安装</span></a>
       </nav>
-      <button class="lang-toggle" type="button" onclick="toggleLang()" aria-label="切换语言 / Switch language">
-        <span class="lang-zh">EN</span><span class="lang-en">中文</span>
-      </button>
-      <a class="btn btn--solid nav__cta" href="#install"><span class="lang-zh">开始使用</span><span class="lang-en">Get started</span></a>
+      <nav class="controls" aria-label="Project / 项目">
+        <a href="./docs.html"><span class="lang-en">Docs</span><span class="lang-zh">文档</span></a>
+        <a href="https://github.com/chaeco/auto-router">GitHub</a>
+        <button type="button" id="locale" aria-label="Switch language / 切换语言"><span class="lang-en">中文</span><span class="lang-zh">EN</span></button>
+        <button type="button" id="theme" aria-label="Dark theme / 深色主题" aria-pressed="false">
+          <svg aria-hidden="true" class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg>
+          <svg aria-hidden="true" class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
+        </button>
+      </nav>
     </div>
   </header>
-
   <main id="main">
-
-    <!-- ── Hero：标语 + 活终端 ────────────────────────────── -->
-    <section class="hero" id="top">
-      <div class="hero__inner">
-        <div class="hero__copy">
-          <p class="eyebrow reveal"><span class="lang-zh">Node.js 框架通用 · 零配置</span><span class="lang-en">Any Node.js framework · zero config</span></p>
-          <h1 class="hero__title">
-            <span class="line"><span class="word lang-zh">文件</span><span class="word lang-en">Files</span></span>
-            <span class="line"><span class="word lang-zh">即</span><span class="word lang-en">are</span></span>
-            <span class="line"><span class="word accent lang-zh">路由</span><span class="word accent lang-en">routes</span></span>
-          </h1>
-          <p class="hero__lead reveal">
-            <span class="lang-zh">把控制器目录映射成 HTTP 路由——无需手动注册。验证了 Hoa 路由中间件、Express 普通处理器和 Worker Fetch；认证由应用中间件执行，路由只负责注册。</span>
-            <span class="lang-en">Map a controller directory onto HTTP routes — no manual registration. Verified against Hoa router middleware, plain Express handlers and Worker fetch; authentication is application middleware, the router only registers.</span>
-          </p>
-          <div class="hero__actions reveal">
-            <a class="btn btn--solid" href="#install">npm install @chaeco/auto-router</a>
-            <a class="btn btn--ghost" href="#demo"><span class="lang-zh">看用法 ↓</span><span class="lang-en">See usage ↓</span></a>
-          </div>
+    <section id="top" class="hero">
+      <div>
+        <p class="eyebrow">v0.5.0 &nbsp;/&nbsp; Node.js &nbsp;/&nbsp; Fetch Workers</p>
+        <h1><span class="lang-en">Files become<br><em>routes.</em></span><span class="lang-zh">让文件名<br>成为<em>路由。</em></span></h1>
+        <p class="lead"><span class="lang-en">Name a controller once. Register routes on your Node host at startup, or build a manifest for your Worker.</span><span class="lang-zh">按约定命名控制器。Node 启动时自动注册路由，Worker 在构建时生成路由清单。</span></p>
+        <div class="actions">
+          <a class="button" href="./docs.html#quick-start"><span class="lang-en">Quick start</span><span class="lang-zh">快速开始</span> ↗</a>
+          <a href="#demo"><span class="lang-en">See examples</span><span class="lang-zh">查看示例</span> ↓</a>
         </div>
-
-        <div class="terminal reveal" aria-label="Auto Router 演示终端">
-          <div class="terminal__bar">
-            <span class="terminal__dot" aria-hidden="true"></span>
-            <span class="terminal__dot" aria-hidden="true"></span>
-            <span class="terminal__dot" aria-hidden="true"></span>
-            <span class="terminal__title">controllers/ → routes</span>
-          </div>
-          <div class="terminal__body">
-            <pre class="terminal__code" id="terminalCode"><code></code></pre>
-            <div class="terminal__output" id="terminalOutput">
-              <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 注册的路由</span><span class="lang-en">-- registered routes</span></span></div>
-              <div class="terminal__row tok-sql" id="termSql"></div>
-              <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 元数据</span><span class="lang-en">-- metadata</span></span></div>
-              <div class="terminal__row tok-param" id="termParams"></div>
-              <div class="terminal__row"><span class="tok-comment"><span class="lang-zh">-- 结果</span><span class="lang-en">-- result</span></span></div>
-              <div class="terminal__row terminal__result" id="termResult"></div>
-            </div>
-            <div class="terminal__caret" id="terminalCaret" aria-hidden="true">█</div>
-          </div>
-        </div>
+        <div class="command"><code>npm install @chaeco/auto-router</code></div>
       </div>
-      <div class="hero__scroll-hint" aria-hidden="true">
-        <span class="lang-zh">向下滚动</span><span class="lang-en">Scroll</span>
-        <span class="hero__scroll-line"></span>
-      </div>
-    </section>
-
-    <script type="application/json" id="terminalSteps">
-    [
-      {
-        "code": "controllers/\n  get-users.ts        → GET /api/users\n  get-[id].ts         → GET /api/:id\n  post-login.ts       → POST /api/login\n  users/[userId]/get.ts → GET /api/users/:userId",
-        "sql":    "GET /api/users · GET /api/:id · POST /api/login",
-        "params": "meta: { description: 'List users' }",
-        "result": "7 routes registered · 0 duplicates"
-      },
-      {
-        "code": "app.use(async (ctx, next) => {\n  if (!ctx.state.user) { ctx.res.status = 401; return }\n  await next()\n})\nawait autoRouter({ dir: './controllers' })(app)",
-        "sql":    "GET /api/users/info",
-        "params": "guard: app middleware (not a route option)",
-        "result": "→ 401 anonymous · 200 with a session"
-      },
-      {
-        "code": "autoRouter({\n  dir: './controllers',\n  ignore: ['^__'],         // skip __-prefixed entries\n  prefix: ['/api', '/v2'], // one controller, many prefixes\n})",
-        "sql":    "GET /api/users · GET /v2/users",
-        "params": "ignore: ['^__']",
-        "result": "registered twice · __ entries skipped"
-      }
-    ]
-    </script>
-
-    <!-- ── 事实带：真实数字 ───────────────────────────────── -->
-    <section class="facts" aria-label="Auto Router 关键事实">
-      <div class="facts__inner">
-        <div class="fact">
-          <span class="fact__value" data-count="0">0</span>
-          <span class="fact__label"><span class="lang-zh">手动路由注册</span><span class="lang-en">manual route registrations</span></span>
+      <div class="explorer">
+        <div class="explorer-label"><span>controllers/</span><span><span class="lang-en">Choose a file</span><span class="lang-zh">选择文件</span></span></div>
+        <div class="file-list" role="group" aria-label="Controller files / 控制器文件">
+          <button type="button" data-route="GET /api/users" data-request="GET /api/users" aria-pressed="true">get-users.ts</button>
+          <button type="button" data-route="GET /api/users/:userId" data-request="GET /api/users/42" aria-pressed="false">users/[userId]/get.ts</button>
+          <button type="button" data-route="POST /api/login" data-request="POST /api/login" aria-pressed="false">post-login.ts</button>
         </div>
-        <div class="fact">
-          <span class="fact__value">3</span>
-          <span class="fact__label"><span class="lang-zh">路由入口（动态 / 静态 / Worker）</span><span class="lang-en">entry points (dynamic / static / Worker)</span></span>
-        </div>
-        <div class="fact">
-          <span class="fact__value fact__value--mono">[param]</span>
-          <span class="fact__label"><span class="lang-zh">文件命名动态参数语法</span><span class="lang-en">dynamic param syntax in file names</span></span>
-        </div>
-        <div class="fact">
-          <span class="fact__value">100%</span>
-          <span class="fact__label"><span class="lang-zh">TypeScript 类型安全</span><span class="lang-en">TypeScript type safety</span></span>
+        <div class="result" aria-live="polite" aria-atomic="true">
+          <small><span class="lang-en">Registered pattern</span><span class="lang-zh">注册结果</span></small>
+          <code id="pattern">GET /api/users</code>
+          <p><span class="lang-en">Example</span><span class="lang-zh">请求示例</span> &nbsp; <code id="request">GET /api/users</code></p>
         </div>
       </div>
     </section>
+    <section class="facts" aria-label="Package / 包信息">
+      <span>Node.js ≥ 18</span><span>ESM</span><span>TypeScript</span><span><span class="lang-en">No runtime dependencies</span><span class="lang-zh">零运行时依赖</span></span><span>MIT</span>
+    </section>
 
-    <!-- ── 为什么：三个主张 ───────────────────────────────── -->
     <section class="why section" id="why">
       <div class="section__head">
         <p class="eyebrow"><span class="lang-zh">为什么是 Auto Router</span><span class="lang-en">Why Auto Router</span></p>
-        <h2 class="section__title"><span class="lang-zh">目录结构，就是你的 API 设计。</span><span class="lang-en">Your directory structure is your API design.</span></h2>
+        <h2 class="section__title"><span class="lang-zh">从文件名到请求路径</span><span class="lang-en">From file name to request path.</span></h2>
         <p class="section__sub">
-          <span class="lang-zh">零配置自动路由、嵌套目录、动态参数——把文件系统直接映射成 HTTP 路由。</span>
-          <span class="lang-en">Zero-config routing, nested directories and dynamic params — the filesystem maps straight onto HTTP routes.</span>
+          <span class="lang-zh">控制器定义请求处理方式；认证留在应用层。</span>
+          <span class="lang-en">Controllers handle requests. Your middleware decides who can call them.</span>
         </p>
       </div>
       <div class="why__grid">
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">→</div>
+        <article class="card">
           <h3 class="card__title"><span class="lang-zh">文件命名即路由</span><span class="lang-en">File names are routes</span></h3>
           <p class="card__body">
             <span class="lang-zh"><code>get-users.ts</code> → <code>GET /api/users</code>，<code>get-[id].ts</code> → <code>GET /api/:id</code>。无需手动注册。</span>
@@ -158,8 +88,7 @@ controllers/
   post-login.ts       → POST /api/login
   users/[userId]/get.ts → GET /api/users/:userId</code></pre>
         </article>
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">?</div>
+        <article class="card">
           <h3 class="card__title"><span class="lang-zh">认证在你手里</span><span class="lang-en">Auth stays yours</span></h3>
           <p class="card__body">
             <span class="lang-zh">路由不做任何认证分类。用你自己的中间件（全局 <code>app.use</code> 或单路由 <code>createHandler</code> 第三参数）守住接口。</span>
@@ -169,18 +98,17 @@ controllers/
 app.use(requireSession)
 await autoRouter({ dir: <span class="tok-str">'./controllers'</span> })(app)</code></pre>
         </article>
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">!</div>
+        <article class="card">
           <h3 class="card__title"><span class="lang-zh">多前缀 · 多配置 · ignore</span><span class="lang-en">Multi-prefix · multi-config · ignore</span></h3>
           <p class="card__body">
             <span class="lang-zh">同一控制器注册到多个前缀（版本化/本地化），合并多目录配置，按正则忽略文件或文件夹。</span>
             <span class="lang-en">Register one controller under several prefixes (versioning, locales), merge multiple directory configs, and skip files or folders with a regex.</span>
           </p>
-          <pre class="card__code"><code>autoRouter({
+          <pre class="card__code"><code>await autoRouter({
   dir: <span class="tok-str">'./controllers'</span>,
   prefix: [<span class="tok-str">'/api'</span>, <span class="tok-str">'/v2'</span>],
   ignore: [<span class="tok-str">'^__'</span>],
-})</code></pre>
+})(app)</code></pre>
         </article>
       </div>
     </section>
@@ -189,13 +117,13 @@ await autoRouter({ dir: <span class="tok-str">'./controllers'</span> })(app)</co
     <section class="honest section" id="naming">
       <div class="section__head">
         <p class="eyebrow"><span class="lang-zh">命名规则</span><span class="lang-en">Naming rules</span></p>
-        <h2 class="section__title"><span class="lang-zh">一段文件名，三种写法。</span><span class="lang-en">One file name, three shapes.</span></h2>
+        <h2 class="section__title"><span class="lang-zh">文件名如何映射到路径</span><span class="lang-en">How names map to paths.</span></h2>
         <p class="section__sub">
           <span class="lang-zh">基本格式、单参数、多参数与动态目录——所有规则都可预测、可校验。</span>
           <span class="lang-en">Basic form, single param, multiple params and dynamic directories — every rule is predictable and validated.</span>
         </p>
       </div>
-      <div class="table-wrap reveal">
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>
@@ -208,19 +136,19 @@ await autoRouter({ dir: <span class="tok-str">'./controllers'</span> })(app)</co
             <tr><td><code>get.ts</code></td><td><code>GET /api</code></td><td><span class="lang-zh">以目录路径为路由</span><span class="lang-en">uses the directory path</span></td></tr>
             <tr><td><code>get-users.ts</code></td><td><code>GET /api/users</code></td><td><span class="lang-zh">文件名附加路径</span><span class="lang-en">file name adds a segment</span></td></tr>
             <tr><td><code>get-[id].ts</code></td><td><code>GET /api/:id</code></td><td><span class="lang-zh">单参数</span><span class="lang-en">single param</span></td></tr>
-            <tr><td><code>get-[userId]-posts.ts</code></td><td><code>GET /api/:userId/posts</code></td><td><span class="lang-zh">多参数，<code>-</code> 变 <code>/</code></span><span class="lang-en">multiple params, <code>-</code> becomes <code>/</code></span></td></tr>
+            <tr><td><code>get-[userId]-posts.ts</code></td><td><code>GET /api/:userId/posts</code></td><td><span class="lang-zh">参数后跟固定路径段</span><span class="lang-en">parameter followed by a literal segment</span></td></tr>
             <tr><td><code>users/[userId]/get.ts</code></td><td><code>GET /api/users/:userId</code></td><td><span class="lang-zh">动态目录（深层推荐）</span><span class="lang-en">dynamic directory (preferred when deep)</span></td></tr>
-            <tr><td><code>users/get-[id].ts</code></td><td><code>GET /api/users/:id</code></td><td><span class="lang-zh">目录参数 + 文件参数组合</span><span class="lang-en">directory param plus file param</span></td></tr>
+            <tr><td><code>users/get-[id].ts</code></td><td><code>GET /api/users/:id</code></td><td><span class="lang-zh">固定目录与文件参数</span><span class="lang-en">literal directory plus file parameter</span></td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- ── 用法演示：交互 Tab ─────────────────────────────── -->
+    <!-- Controller export examples -->
     <section class="demo section" id="demo">
       <div class="section__head">
         <p class="eyebrow"><span class="lang-zh">用法</span><span class="lang-en">Usage</span></p>
-        <h2 class="section__title"><span class="lang-zh">三种导出方式，一套心智模型。</span><span class="lang-en">Three export shapes, one mental model.</span></h2>
+        <h2 class="section__title"><span class="lang-zh">选择控制器的导出方式</span><span class="lang-en">Choose a controller export.</span></h2>
         <p class="section__sub">
           <span class="lang-zh">纯函数、createHandler 包装器、以及带路由级中间件的进阶写法。</span>
           <span class="lang-en">A plain function, a createHandler wrapper, or route-level middleware for the advanced case.</span>
@@ -228,24 +156,13 @@ await autoRouter({ dir: <span class="tok-str">'./controllers'</span> })(app)</co
       </div>
 
       <div class="demo__tabs" role="tablist" aria-label="用法示例">
-        <button class="demo__tab is-active" role="tab" aria-selected="true" aria-controls="tab-pure" data-tab="pure"><span class="lang-zh">纯函数</span><span class="lang-en">Plain function</span></button>
+        <button class="demo__tab" role="tab" aria-selected="true" aria-controls="tab-pure" data-tab="pure"><span class="lang-zh">纯函数</span><span class="lang-en">Plain function</span></button>
         <button class="demo__tab" role="tab" aria-selected="false" aria-controls="tab-handler" data-tab="handler">createHandler</button>
         <button class="demo__tab" role="tab" aria-selected="false" aria-controls="tab-mw" data-tab="mw"><span class="lang-zh">路由级中间件</span><span class="lang-en">Route middleware</span></button>
       </div>
 
-      <div class="demo__panel is-active" id="tab-pure" role="tabpanel" data-panel="pure">
-        <pre class="demo__code"><code><span class="tok-var">import</span> { autoRouter } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/auto-router'</span>;
-
-<span class="tok-var">const</span> app = <span class="tok-var">new</span> YourFramework();
-
-app.extend(autoRouter({
-  dir: <span class="tok-str">'./controllers'</span>,
-  prefix: <span class="tok-str">'/api'</span>,
-}));
-
-app.listen(<span class="tok-num">3000</span>);
-
-<span class="tok-comment">// controllers/get-users.ts</span>
+      <div class="demo__panel" id="tab-pure" role="tabpanel" data-panel="pure">
+        <pre class="demo__code"><code><span class="tok-comment">// controllers/get-users.ts</span>
 <span class="tok-var">export default</span> <span class="tok-var">async</span> (ctx) =&gt; {
   ctx.res.body = { users: [] };
 };</code></pre>
@@ -254,19 +171,12 @@ app.listen(<span class="tok-num">3000</span>);
       <div class="demo__panel" id="tab-handler" role="tabpanel" data-panel="handler">
         <pre class="demo__code"><code><span class="tok-var">import</span> { createHandler } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/auto-router'</span>;
 
-<span class="tok-comment">// metadata is recorded, never interpreted</span>
+<span class="tok-comment">// controllers/users/get-[id].ts</span>
 <span class="tok-var">export default</span> createHandler(
   <span class="tok-var">async</span> (ctx) =&gt; {
-    ctx.res.body = { userId: ctx.currentUser?.id };
+    ctx.res.body = { userId: ctx.req.params.id };
   },
-  { description: <span class="tok-str">'Get current user info'</span>, tags: [<span class="tok-str">'Users'</span>] },
-);
-
-<span class="tok-comment">// only this route carries a session guard</span>
-<span class="tok-var">export default</span> createHandler(
-  <span class="tok-var">async</span> (ctx) =&gt; { ctx.res.body = { success: <span class="tok-kw">true</span> }; },
-  { description: <span class="tok-str">'Admin action'</span> },
-  [requireSession],
+  { description: <span class="tok-str">'Get user by ID'</span>, tags: [<span class="tok-str">'Users'</span>] },
 );</code></pre>
       </div>
 
@@ -294,15 +204,14 @@ app.listen(<span class="tok-num">3000</span>);
     <section class="honest section" id="workers">
       <div class="section__head">
         <p class="eyebrow">Cloudflare Workers</p>
-        <h2 class="section__title"><span class="lang-zh">边缘运行时，原生支持。</span><span class="lang-en">Native on the edge runtime.</span></h2>
+        <h2 class="section__title"><span class="lang-zh">构建时生成，运行时匹配。</span><span class="lang-en">Build once. Dispatch with Fetch.</span></h2>
         <p class="section__sub">
           <span class="lang-zh">构建期清单 CLI + 零依赖 <code>createWorkerRouter</code>，适配 <code>fetch(request, env, ctx)</code> 签名。</span>
           <span class="lang-en">A build-time manifest CLI plus a zero-dependency <code>createWorkerRouter</code> for the <code>fetch(request, env, ctx)</code> signature.</span>
         </p>
       </div>
       <div class="why__grid">
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">⚙</div>
+        <article class="card">
           <h3 class="card__title"><span class="lang-zh">构建期清单</span><span class="lang-en">Build-time manifest</span></h3>
           <p class="card__body">
             <span class="lang-zh">CLI 扫描控制器目录，生成静态 TS 清单；<code>--fail-on-duplicate</code> 让重复路由直接让构建失败。</span>
@@ -311,8 +220,7 @@ app.listen(<span class="tok-num">3000</span>);
           <pre class="card__code"><code>npx auto-router-build-manifest ./controllers \
   ./worker-routes.ts --prefix /api</code></pre>
         </article>
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">λ</div>
+        <article class="card">
           <h3 class="card__title">createWorkerRouter</h3>
           <p class="card__body">
             <span class="lang-zh">零依赖路由，<code>fetch(req, env, ctx)</code> 签名；重复路由构造时警告，<code>onDuplicate</code> 可改为失败或收集。</span>
@@ -321,12 +229,11 @@ app.listen(<span class="tok-num">3000</span>);
           <pre class="card__code"><code><span class="tok-var">const</span> router = createWorkerRouter&lt;Env&gt;({ routes });
 <span class="tok-var">export default</span> { fetch: router.fetch };</code></pre>
         </article>
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">!</div>
+        <article class="card">
           <h3 class="card__title"><span class="lang-zh">为什么不用 staticAutoRouter</span><span class="lang-en">Why not staticAutoRouter</span></h3>
           <p class="card__body">
-            <span class="lang-zh">Workers 用 Web Platform <code>fetch</code> 签名，没有中间件栈。<code>createWorkerRouter</code> 与之完全匹配。</span>
-            <span class="lang-en">Workers use the Web Platform <code>fetch</code> signature with no middleware stack. <code>createWorkerRouter</code> matches it exactly.</span>
+            <span class="lang-zh"><code>staticAutoRouter</code> 依赖宿主注册。Worker 需要分派 Fetch 请求，<code>createWorkerRouter</code> 自带中间件链。</span>
+            <span class="lang-en">Use <code>staticAutoRouter</code> to register on a host. A Worker needs a Fetch dispatcher; <code>createWorkerRouter</code> includes its own middleware chain.</span>
           </p>
           <pre class="card__code"><code><span class="tok-comment">// object return → JSON automatically</span>
 <span class="tok-var">return</span> { users: [<span class="tok-str">'Alice'</span>] };</code></pre>
@@ -334,29 +241,25 @@ app.listen(<span class="tok-num">3000</span>);
       </div>
     </section>
 
-    <!-- ── 安装 / CTA ─────────────────────────────────────── -->
-    <section class="cta section" id="install">
-      <div class="cta__box">
-        <p class="eyebrow"><span class="lang-zh">开始使用</span><span class="lang-en">Get started</span></p>
-        <h2 class="cta__title"><span class="lang-zh">目录结构，即刻成路由。</span><span class="lang-en">Folder structure, live routes.</span></h2>
-        <pre class="cta__cmd"><code>$ npm install @chaeco/auto-router</code><span class="cta__cursor" aria-hidden="true"></span></pre>
-        <p class="cta__note"><span class="lang-zh">Node.js ≥ 18 · TypeScript 全支持 · MIT</span><span class="lang-en">Node.js ≥ 18 · full TypeScript support · MIT</span></p>
-        <div class="cta__actions">
-          <a class="btn btn--solid" href="https://github.com/chaeco/auto-router" target="_blank" rel="noopener">GitHub →</a>
-          <a class="btn btn--ghost" href="./docs.html"><span class="lang-zh">阅读文档</span><span class="lang-en">Read the docs</span></a>
-        </div>
+    <section id="install" class="section">
+      <h2><span class="lang-en">Install Auto Router</span><span class="lang-zh">安装 Auto Router</span></h2>
+      <div class="command"><code>npm install @chaeco/auto-router</code></div>
+      <p class="lead"><span class="lang-en">Try a route in memory with Node.js 18+. No server or API key needed.</span><span class="lang-zh">使用 Node.js 18+ 在内存中试跑，无需服务器或 API 密钥。</span></p>
+      <div class="actions">
+        <a class="button" href="./docs.html#quick-start"><span class="lang-en">Run the example</span><span class="lang-zh">运行示例</span> ↗</a>
+        <a href="./docs.html#api"><span class="lang-en">API reference</span><span class="lang-zh">API 参考</span></a>
       </div>
     </section>
   </main>
-
   <footer class="footer">
-    <div class="footer__inner">
-      <span class="brand"><span class="brand__mark" aria-hidden="true">→</span> auto-router</span>
-      <p><span class="lang-zh">文件即路由 · 类型安全 · 认证交给应用</span><span class="lang-en">Files are routes · type safe · auth stays in your app</span></p>
-      <p class="footer__meta">MIT License · @chaeco/auto-router</p>
-    </div>
+    <a class="brand" href="./index.html">Chaeco / auto-router</a>
+    <nav aria-label="Links / 链接">
+      <a href="#top"><span class="lang-en">Back to top</span><span class="lang-zh">回到顶部</span> ↑</a>
+      <a href="https://github.com/chaeco/auto-router">GitHub</a>
+      <a href="https://www.npmjs.com/package/@chaeco/auto-router">npm</a>
+      <a href="https://github.com/chaeco/auto-router/blob/main/LICENSE">MIT</a>
+      <a href="https://github.com/iptodays">iptodays</a>
+    </nav>
   </footer>
-
-  <script src="app.js"></script>
 </body>
 </html>

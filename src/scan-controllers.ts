@@ -3,7 +3,7 @@ import { join, resolve } from 'path'
 import type { LogFn } from './log'
 import { compareStrings } from './route-order'
 import { validateFileName, isHttpMethodKeyword } from './validation'
-import { parseRouteName, parseDirectorySegment } from './parse-route'
+import { parseDirectorySegment } from './parse-route'
 import { isIgnored, type CompiledIgnorePattern } from './ignore'
 
 /**
@@ -123,14 +123,14 @@ export function scanControllerFiles(
 
       if (!kind.isFile() || !matchesExtension(name, options.extensions)) continue
 
-      const validation = validateFileName(name)
-      if (!validation.valid) {
-        options.onInvalidFile?.(entryPath, validation.error ?? 'Invalid file name')
+      const validation = validateFileName(name, options.extensions)
+      if (validation.valid === false) {
+        options.onInvalidFile?.(entryPath, validation.error)
         continue
       }
 
-      const method = validation.method!
-      const leaf = parseRouteName(name.replace(/\.(ts|js)$/, '').slice(method.length + 1))
+      // Custom CLI extensions are already removed; retain dots in the route itself.
+      const { method, leaf } = validation
       const fullPath = leaf ? `${basePath}/${leaf}` : basePath
 
       routes.push({ method, filePath: entryPath, routePath: fullPath })
@@ -168,6 +168,6 @@ export function discoverRoutes(dir: string, { prefix, ignore, ext = 'both', log 
     onReadError: (path, err) => report('warn', `⚠️  Skip directory (scan failed): ${path}`, err),
     onStatError: (path, err) => report('warn', `⚠️  Skip entry (stat failed): ${path}`, err),
   }).map(({ method, routePath, filePath }) => ({
-    method, path: (prefix + routePath).replace(/\/+/g, '/'), filePath,
+    method, path: (prefix + routePath).replace(/\/+/g, '/') || '/', filePath,
   }))
 }

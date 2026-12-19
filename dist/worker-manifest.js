@@ -27,9 +27,20 @@ function compareStrings(a, b) {
 function pathSegments(path) {
     return path.split('/').filter(Boolean);
 }
+/** URL serializes Unicode and spaces; compare segment values without turning encoded slashes into separators. */
+function workerLiteral(value) {
+    if (/^[a-zA-Z0-9._~!-]+$/.test(value))
+        return value;
+    try {
+        return encodeURIComponent(decodeURIComponent(value));
+    }
+    catch {
+        return value;
+    }
+}
 /** Worker treats every colon-leading segment as one parameter and skips empty segments. */
 function workerRouteKey(method, segments) {
-    return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : s).join('/');
+    return method.toUpperCase() + ' /' + segments.map(s => s.startsWith(':') ? ':' : workerLiteral(s)).join('/');
 }
 function compareSegments(a, b) {
     let literalOrder = 0;
@@ -74,7 +85,7 @@ function createWorkerRouter(options) {
     const seen = new Map();
     // Keep the first declaration for each shape without mutating the caller's list.
     const resolved = routes.flatMap(route => {
-        const segments = pathSegments(route.pattern);
+        const segments = pathSegments(route.pattern).map(s => s.startsWith(':') ? s : workerLiteral(s));
         const key = workerRouteKey(route.method, segments);
         const kept = seen.get(key);
         if (kept) {
@@ -92,13 +103,26 @@ function createWorkerRouter(options) {
             middlewares = (handler.middlewares ?? []).concat(route.middlewares ?? []);
             handler = handler.handler;
         }
+        if (options.validateHandlers) {
+            const label = route.method.toUpperCase() + ' ' + route.pattern;
+            if (typeof handler !== 'function')
+                throw new TypeError('Handler for ' + label + ' is not a function');
+            if (middlewares !== undefined && (!Array.isArray(middlewares) || middlewares.some(m => typeof m !== 'function'))) {
+                throw new TypeError('Invalid middleware chain for ' + label);
+            }
+        }
         return [{ segments, method: route.method.toUpperCase(), handler, middlewares }];
     }).sort((a, b) => compareSegments(a.segments, b.segments));
+    function handleError(err, req, env, ctx) {
+        if (onError)
+            return onError(err, req, env, ctx);
+        return new Response('Internal Server Error', { status: 500 });
+    }
     return {
         async fetch(req, env, ctx) {
             const url = new URL(req.url);
             const pathname = url.pathname;
-            const segments = pathSegments(pathname);
+            const segments = pathSegments(pathname).map(workerLiteral);
             const method = req.method.toUpperCase();
             let matched = null;
             for (const route of resolved) {
@@ -111,9 +135,15 @@ function createWorkerRouter(options) {
                 }
             }
             if (!matched) {
-                if (notFound)
-                    return notFound(req, env, ctx);
-                return new Response('Not Found', { status: 404 });
+                if (!notFound)
+                    return new Response('Not Found', { status: 404 });
+                try {
+                    // Await here so sync throws and rejected fallback promises share the same boundary.
+                    return await notFound(req, env, ctx);
+                }
+                catch (err) {
+                    return handleError(err, req, env, ctx);
+                }
             }
             const routeCtx = {
                 req,
@@ -161,13 +191,19 @@ function createWorkerRouter(options) {
                     let jsonString;
                     try {
                         jsonString = JSON.stringify(result);
+                        // A top-level value can disappear via toJSON without throwing.
+                        if (jsonString === undefined)
+                            throw new TypeError('No JSON representation');
                     }
                     catch (stringifyErr) {
                         throw new TypeError(`Failed to serialize response as JSON: ${stringifyErr instanceof Error ? stringifyErr.message : String(stringifyErr)}`);
                     }
+                    const headers = routeCtx.res.headers;
+                    // Fetch combines differently cased object keys, so spreading a default can produce two media types.
+                    const hasType = Object.keys(headers).some(name => name.toLowerCase() === 'content-type');
                     return new Response(jsonString, {
                         status: routeCtx.res.status,
-                        headers: { 'Content-Type': 'application/json', ...routeCtx.res.headers },
+                        headers: hasType ? headers : { ...headers, 'Content-Type': 'application/json' },
                     });
                 }
                 return new Response(routeCtx.res.body, {
@@ -176,9 +212,7 @@ function createWorkerRouter(options) {
                 });
             }
             catch (err) {
-                if (onError)
-                    return onError(err, req, env, ctx);
-                return new Response('Internal Server Error', { status: 500 });
+                return handleError(err, req, env, ctx);
             }
         },
     };

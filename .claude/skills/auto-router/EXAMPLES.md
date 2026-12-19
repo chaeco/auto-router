@@ -1,5 +1,13 @@
 # Auto Router — Examples
 
+To make the health route mandatory at startup in 0.5.0:
+
+```ts
+await autoRouter({ dir: './controllers', requiredRoutes: [{ method: 'GET', path: '/api/health' }] })(app)
+```
+
+Only start serving requests after installation succeeds.
+
 ## Scenario 1: Simple CRUD
 
 ```
